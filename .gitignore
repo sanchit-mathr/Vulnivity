@@ -1,0 +1,76 @@
+# Vulnivity .gitignore
+
+# Environment
+.env
+.env.local
+.env.*.local
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg
+*.egg-info/
+dist/
+build/
+*.so
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+htmlcov/
+.coverage
+coverage.xml
+
+# Alembic
+backend/database/migrations/versions/*.pyc
+
+# Data (never commit local db, evidence, reports, or logs)
+data/database/*.db
+data/database/*.sqlite
+data/evidence/
+data/reports/
+data/logs/
+data/temporary/
+
+# Node
+node_modules/
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+
+# Secrets
+*.pem
+*.key
+*.p12
+*.pfx
+
+# Scanner output
+*.nmap
+*.xml.tmp
+nuclei-output/
+zap-reports/
+
+# Additional environment files
+.env.*
+!.env.example
+
+# Local application data
+data/
+
+# Generated reports and evidence
+*.pdf
+*.log
+

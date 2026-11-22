@@ -1,0 +1,93 @@
+"""
+Vulnivity application configuration.
+All settings are loaded from environment variables or a .env file.
+"""
+
+from pathlib import Path
+from typing import Literal
+
+from pydantic import field_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(
+        env_file=BASE_DIR / ".env",
+        env_file_encoding="utf-8",
+        extra="ignore",
+    )
+
+    # Application
+    app_name: str = "Vulnivity"
+    app_host: str = "127.0.0.1"
+    app_port: int = 8000
+    debug: bool = False
+    secret_key: str = "dev-secret-key-change-in-production"
+
+    # Database
+    database_url: str = f"sqlite+aiosqlite:///{BASE_DIR}/data/database/Vulnivity.db"
+
+    # Data directories
+    data_dir: Path = BASE_DIR / "data"
+    evidence_dir: Path = BASE_DIR / "data" / "evidence"
+    reports_dir: Path = BASE_DIR / "data" / "reports"
+    logs_dir: Path = BASE_DIR / "data" / "logs"
+    temp_dir: Path = BASE_DIR / "data" / "temporary"
+
+    # CORS
+    cors_origins: list[str] = [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+    ]
+
+    # Scan defaults
+    default_scan_profile: Literal["passive", "standard", "comprehensive"] = "passive"
+    max_concurrent_jobs: int = 2
+    max_scan_duration_seconds: int = 3600
+    request_rate_limit: int = 10
+    max_crawl_depth: int = 3
+    max_discovered_urls: int = 500
+    max_response_size_kb: int = 5120
+
+    # Tool paths (empty string = find in PATH)
+    zap_executable: str = ""
+    nuclei_executable: str = ""
+    nmap_executable: str = ""
+    subfinder_executable: str = ""
+    httpx_executable: str = ""
+    katana_executable: str = ""
+    testssl_executable: str = ""
+
+    # CVE intelligence
+    nvd_api_key: str = ""
+    cisa_kev_auto_update: bool = False
+    cve_cache_ttl_hours: int = 24
+
+    # Logging
+    log_level: str = "INFO"
+    log_max_bytes: int = 10_485_760
+    log_backup_count: int = 5
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def parse_cors_origins(cls, v: str | list) -> list[str]:
+        if isinstance(v, str):
+            return [origin.strip() for origin in v.split(",") if origin.strip()]
+        return v
+
+    def ensure_directories(self) -> None:
+        """Create required data directories if they do not exist."""
+        for directory in [
+            self.data_dir,
+            self.evidence_dir,
+            self.reports_dir,
+            self.logs_dir,
+            self.temp_dir,
+            self.data_dir / "database",
+        ]:
+            directory.mkdir(parents=True, exist_ok=True)
+
+
+settings = Settings()

@@ -1,0 +1,26 @@
+# Vulnivity application settings
+# Values here are overridden by .env and environment variables
+
+app:
+  name: Vulnivity
+  host: "127.0.0.1"
+  port: 8000
+  debug: false
+
+database:
+  url: "sqlite+aiosqlite:///data/database/Vulnivity.db"
+
+scan:
+  default_profile: passive
+  max_concurrent_jobs: 2
+  max_scan_duration_seconds: 3600
+  request_rate_limit: 10
+  max_crawl_depth: 3
+  max_discovered_urls: 500
+  max_response_size_kb: 5120
+  request_timeout_seconds: 30
+
+logging:
+  level: INFO
+  max_bytes: 10485760
+  backup_count: 5

@@ -1,0 +1,713 @@
+"""
+Assessment Orchestrator.
+
+Coordinates the sequential assessment phases:
+  [1] Scope Validation
+  [2] Reconnaissance     (Phase 3 — stub)
+  [3] Technology Detection (Phase 3 — stub)
+  [4] Endpoint Mapping   (Phase 3 — stub)
+  [5] Configuration Assessment (Phase 4 — stub)
+  [6] Vulnerability Assessment (Phase 4 — stub)
+  [7] Result Normalization
+  [8] Validation Review
+  [9] Assessment Completion
+
+Each phase creates a ScanJob record, updates its status, writes activity logs,
+and checks for cancellation between phases.
+
+The orchestrator never talks to the database directly — it uses the session
+passed in from the job coroutine. All subprocess work goes through ToolManager.
+"""
+
+import asyncio
+import logging
+from datetime import datetime, timezone
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.config import settings
+from backend.core.event_manager import EventManager
+from backend.core.scope_manager import ScopeManager, ScopeValidationError
+from backend.core.target_validator import TargetValidator
+from backend.database.models import (
+    Assessment,
+    AssessmentStatus,
+    EventSeverity,
+    JobStatus,
+    ScanJob,
+)
+from backend.database.repositories import AssessmentRepository
+
+logger = logging.getLogger("Vulnivity.core.orchestrator")
+
+_PHASES = [
+    "Scope Validation",
+    "Reconnaissance",
+    "Technology Detection",
+    "Endpoint Mapping",
+    "Configuration Assessment",
+    "Vulnerability Assessment",
+    "Result Normalization",
+    "Validation Review",
+    "Assessment Completion",
+]
+
+
+async def _update_job(
+    db: AsyncSession,
+    job: ScanJob,
+    status: JobStatus,
+    error: str | None = None,
+) -> None:
+    """Update a scan job's status and timing fields."""
+    job.status = status
+    if status == JobStatus.RUNNING and job.started_at is None:
+        job.started_at = datetime.now(timezone.utc)
+    if status in (JobStatus.COMPLETED, JobStatus.FAILED, JobStatus.CANCELED, JobStatus.SKIPPED):
+        job.completed_at = datetime.now(timezone.utc)
+        if job.started_at:
+            delta = job.completed_at - job.started_at
+            job.duration_seconds = delta.total_seconds()
+    if error:
+        job.error_message = error
+    await db.flush()
+
+
+def _make_job(assessment_id: str, phase_name: str) -> ScanJob:
+    return ScanJob(
+        assessment_id=assessment_id,
+        module_name=phase_name.lower().replace(" ", "_"),
+        tool_name=None,
+        status=JobStatus.PENDING,
+    )
+
+
+class AssessmentOrchestrator:
+    """
+    Runs the full assessment workflow for a single assessment.
+    Instantiated once per assessment run; not shared between assessments.
+    """
+
+    def __init__(
+        self,
+        assessment_id: str,
+        db_session_factory,
+        orchestrator_job_id: str | None = None,
+    ) -> None:
+        self._assessment_id = assessment_id
+        self._db_factory = db_session_factory
+        self._orchestrator_job_id = orchestrator_job_id
+        self._canceled = False
+
+    async def run(self) -> None:
+        """Entry point called by the job manager as a background task."""
+        async with self._db_factory() as db:
+            try:
+                await self._execute(db)
+                await db.commit()
+            except Exception:
+                await db.rollback()
+                raise
+
+    # ------------------------------------------------------------------
+    # Private implementation
+    # ------------------------------------------------------------------
+
+    async def _execute(self, db: AsyncSession) -> None:
+        repo = AssessmentRepository(db)
+        assessment = await repo.get_by_id(self._assessment_id)
+        if assessment is None:
+            logger.error("Orchestrator: assessment %s not found", self._assessment_id)
+            return
+
+        events = EventManager(db, self._assessment_id)
+        await events.log("orchestrator_start", f"Assessment '{assessment.name}' started")
+
+        # Mark assessment started_at
+        if assessment.started_at is None:
+            await repo.update(self._assessment_id, {"started_at": datetime.now(timezone.utc)})
+
+        # --- Snapshot scope at the moment scanning begins (immutable for this run) ---
+        scope_snapshot = [
+            {
+                "scope_type": e.scope_type,
+                "scope_value": e.scope_value,
+                "is_allowed": e.is_allowed,
+            }
+            for e in assessment.scope_entries
+        ]
+        await repo.update(
+            self._assessment_id,
+            {
+                "scope_snapshot": scope_snapshot,
+                "configuration_snapshot": {
+                    "scan_profile": assessment.scan_profile,
+                    "owasp_standards": assessment.owasp_standards,
+                    "max_scan_duration": settings.max_scan_duration_seconds,
+                    "rate_limit": settings.request_rate_limit,
+                },
+            },
+        )
+
+        # Run each phase in order
+        phase_runners = [
+            self._phase_scope_validation,
+            self._phase_reconnaissance,
+            self._phase_technology_detection,
+            self._phase_endpoint_mapping,
+            self._phase_configuration_assessment,
+            self._phase_vulnerability_assessment,
+            self._phase_result_normalization,
+            self._phase_validation_review,
+        ]
+
+        all_ok = True
+        for idx, runner in enumerate(phase_runners):
+            # Check for cancellation between phases
+            if self._canceled or await self._is_canceled(db):
+                await events.log(
+                    "orchestrator_canceled",
+                    f"Assessment canceled before phase: {_PHASES[idx]}",
+                    EventSeverity.WARNING,
+                )
+                await repo.update(
+                    self._assessment_id,
+                    {"status": AssessmentStatus.CANCELED},
+                )
+                return
+
+            job = _make_job(self._assessment_id, _PHASES[idx])
+            db.add(job)
+            await db.flush()
+
+            await events.log(
+                f"phase_start_{idx + 1}",
+                f"[{idx + 1}/{len(phase_runners)}] Starting: {_PHASES[idx]}",
+            )
+
+            fatal = False
+            try:
+                await _update_job(db, job, JobStatus.RUNNING)
+                await runner(db, job, assessment, scope_snapshot, events)
+                await _update_job(db, job, JobStatus.COMPLETED)
+                await events.log(
+                    f"phase_complete_{idx + 1}",
+                    f"[{idx + 1}/{len(phase_runners)}] Completed: {_PHASES[idx]}",
+                )
+            except asyncio.CancelledError:
+                await _update_job(db, job, JobStatus.CANCELED, "Job canceled")
+                await events.log(
+                    "phase_canceled",
+                    f"Phase '{_PHASES[idx]}' was canceled",
+                    EventSeverity.WARNING,
+                )
+                await repo.update(self._assessment_id, {"status": AssessmentStatus.CANCELED})
+                await db.commit()
+                return
+            except ScopeValidationError as exc:
+                await _update_job(db, job, JobStatus.FAILED, str(exc))
+                await events.log("scope_validation_failed", f"Scope validation failed: {exc}", EventSeverity.ERROR)
+                all_ok = False
+                fatal = True  # stop after commit
+            except PhaseSkipped as exc:
+                await _update_job(db, job, JobStatus.SKIPPED, str(exc))
+                await events.log(
+                    f"phase_skipped_{idx + 1}",
+                    f"Phase '{_PHASES[idx]}' skipped: {exc}",
+                    EventSeverity.WARNING,
+                )
+                # Non-fatal — continue
+            except Exception as exc:
+                await _update_job(db, job, JobStatus.FAILED, str(exc))
+                await events.log(
+                    f"phase_failed_{idx + 1}",
+                    f"Phase '{_PHASES[idx]}' failed: {exc}",
+                    EventSeverity.ERROR,
+                )
+                logger.warning("Phase '%s' failed: %s", _PHASES[idx], exc, exc_info=True)
+                all_ok = False
+                # Non-fatal for most phases — continue
+
+            # Commit after every phase so the polling endpoint sees live progress
+            await db.commit()
+
+            if fatal:
+                break
+
+        # --- Completion ---
+        # Even with partial failures the assessment reaches 'completed' state.
+        # Individual phase failures are recorded in job records for the UI.
+        final_status = AssessmentStatus.COMPLETED
+        completed_at = datetime.now(timezone.utc)
+        await repo.update(
+            self._assessment_id,
+            {"status": final_status, "completed_at": completed_at},
+        )
+
+        # Mark the top-level orchestrator job complete
+        if self._orchestrator_job_id:
+            from sqlalchemy import select as _select
+            oj_result = await db.execute(
+                _select(ScanJob).where(ScanJob.id == self._orchestrator_job_id)
+            )
+            oj = oj_result.scalar_one_or_none()
+            if oj:
+                oj.status = JobStatus.COMPLETED
+                oj.completed_at = completed_at
+                if oj.started_at:
+                    started = oj.started_at
+                    if started.tzinfo is None:
+                        started = started.replace(tzinfo=timezone.utc)
+                    oj.duration_seconds = (completed_at - started).total_seconds()
+                await db.flush()
+
+        await events.log(
+            "orchestrator_complete",
+            f"Assessment '{assessment.name}' completed"
+            + ("" if all_ok else " with warnings — some phases failed or were skipped"),
+            EventSeverity.INFO if all_ok else EventSeverity.WARNING,
+        )
+        logger.info("Assessment %s completed (all_ok=%s)", self._assessment_id, all_ok)
+
+    async def _is_canceled(self, db: AsyncSession) -> bool:
+        """Re-check the database status to detect UI-triggered cancellation."""
+        from sqlalchemy import select
+        from backend.database.models import Assessment as AssessmentModel
+        result = await db.execute(
+            select(AssessmentModel.status).where(
+                AssessmentModel.id == self._assessment_id
+            )
+        )
+        status = result.scalar_one_or_none()
+        return status == AssessmentStatus.CANCELED
+
+    # ------------------------------------------------------------------
+    # Phase implementations
+    # ------------------------------------------------------------------
+
+    async def _phase_scope_validation(
+        self,
+        db: AsyncSession,
+        job: ScanJob,
+        assessment: Assessment,
+        scope_snapshot: list[dict],
+        events: EventManager,
+    ) -> None:
+        """
+        Phase 1: Validate the primary target URL and scope entries.
+        This is the only phase that can abort the entire assessment.
+        """
+        if not assessment.authorization_confirmed:
+            raise ScopeValidationError(
+                "Authorization has not been confirmed. Cannot proceed with scanning."
+            )
+
+        if not scope_snapshot:
+            raise ScopeValidationError(
+                "No scope entries defined. Add at least one allowed domain or host before scanning."
+            )
+
+        validator = TargetValidator()
+        val = validator.validate(assessment.target_url)
+
+        if not val.valid:
+            raise ScopeValidationError(
+                f"Target URL failed validation: {'; '.join(val.errors)}"
+            )
+
+        scope_mgr = ScopeManager(scope_snapshot)
+        try:
+            scope_mgr.validate_url(assessment.target_url)
+        except ScopeValidationError:
+            raise ScopeValidationError(
+                f"Primary target '{assessment.target_url}' is not within the authorized scope."
+            )
+
+        for warning in val.warnings:
+            await events.log("scope_warning", warning, EventSeverity.WARNING)
+
+        await events.log(
+            "scope_validated",
+            f"Scope validated. Target: {assessment.target_url} → {val.resolved_ip}"
+            + (" (private range)" if val.is_private else ""),
+        )
+
+        job.configuration_snapshot = {
+            "target_url": assessment.target_url,
+            "hostname": val.hostname,
+            "resolved_ip": val.resolved_ip,
+            "is_private": val.is_private,
+            "scope_entries": len(scope_snapshot),
+        }
+        await db.flush()
+
+    async def _phase_reconnaissance(
+        self,
+        db: AsyncSession,
+        job: ScanJob,
+        assessment: Assessment,
+        scope_snapshot: list[dict],
+        events: EventManager,
+    ) -> None:
+        """
+        Phase 2: Subdomain discovery and live host detection.
+        """
+        from backend.core.scope_manager import ScopeManager
+        from backend.core.result_normalizer import persist_subdomain_candidate, persist_live_host
+        from backend.modules.reconnaissance.subdomain_discovery import discover_subdomains
+        from backend.modules.reconnaissance.live_host_detection import probe_host
+
+        scope_mgr = ScopeManager(scope_snapshot)
+
+        # --- Subdomain discovery ---
+        candidates, warn = await discover_subdomains(
+            assessment.target_url,
+            scope_mgr,
+            rate_limit=settings.request_rate_limit,
+        )
+        if warn:
+            await events.log("recon_warning", warn, EventSeverity.WARNING)
+
+        in_scope_count = 0
+        for candidate in candidates:
+            await persist_subdomain_candidate(db, self._assessment_id, candidate)
+            if candidate.in_scope:
+                in_scope_count += 1
+
+        await events.log(
+            "recon_subdomains",
+            f"Subdomain discovery: {len(candidates)} candidates found, "
+            f"{in_scope_count} in scope",
+        )
+
+        # --- Live host probe for primary target ---
+        host_result = await probe_host(assessment.target_url)
+        if host_result.reachable:
+            await persist_live_host(db, self._assessment_id, host_result)
+            await events.log(
+                "recon_live_host",
+                f"Primary target reachable: {assessment.target_url} "
+                f"(HTTP {host_result.status_code})",
+            )
+        else:
+            await events.log(
+                "recon_host_unreachable",
+                f"Primary target did not respond: {host_result.error or 'No response'}",
+                EventSeverity.WARNING,
+            )
+
+        job.configuration_snapshot = {
+            "subdomains_found": len(candidates),
+            "in_scope_subdomains": in_scope_count,
+            "primary_target_reachable": host_result.reachable,
+        }
+        await db.flush()
+
+    async def _phase_technology_detection(
+        self,
+        db: AsyncSession,
+        job: ScanJob,
+        assessment: Assessment,
+        scope_snapshot: list[dict],
+        events: EventManager,
+    ) -> None:
+        """
+        Phase 3: Technology fingerprinting from HTTP response headers and body.
+        """
+        from backend.core.result_normalizer import persist_technology
+        from backend.modules.reconnaissance.live_host_detection import probe_host
+        from backend.modules.reconnaissance.technology_detection import (
+            detect_from_headers,
+            detect_from_body,
+            detect_from_httpx_output,
+            deduplicate,
+        )
+
+        host_result = await probe_host(assessment.target_url)
+        all_detections = []
+
+        if host_result.reachable:
+            # From response headers
+            header_detections = detect_from_headers(host_result.response_headers)
+            all_detections.extend(header_detections)
+
+        # From httpx tool output (already-parsed asset)
+        if host_result.reachable:
+            httpx_asset = {
+                "technologies": host_result.technologies,
+                "webserver": host_result.webserver,
+            }
+            tool_detections = detect_from_httpx_output(httpx_asset)
+            all_detections.extend(tool_detections)
+
+        deduplicated = deduplicate(all_detections)
+        persisted = 0
+        for detection in deduplicated:
+            tech = await persist_technology(db, self._assessment_id, detection)
+            if tech:
+                persisted += 1
+
+        await events.log(
+            "tech_detection_complete",
+            f"Technology detection: {persisted} technologies identified "
+            f"({len(deduplicated)} unique detections)",
+        )
+        job.configuration_snapshot = {
+            "technologies_detected": persisted,
+            "detections_total": len(all_detections),
+        }
+        await db.flush()
+
+    async def _phase_endpoint_mapping(
+        self,
+        db: AsyncSession,
+        job: ScanJob,
+        assessment: Assessment,
+        scope_snapshot: list[dict],
+        events: EventManager,
+    ) -> None:
+        """
+        Phase 4: Crawl the application and map endpoints.
+        """
+        from backend.core.scope_manager import ScopeManager
+        from backend.core.result_normalizer import persist_endpoint
+        from backend.modules.mapping.endpoint_mapper import map_endpoints
+
+        scope_mgr = ScopeManager(scope_snapshot)
+
+        endpoints, warn = await map_endpoints(
+            assessment.target_url,
+            scope_mgr,
+            depth=3,
+            max_urls=settings.max_discovered_urls,
+            rate_limit=settings.request_rate_limit,
+        )
+        if warn:
+            await events.log("mapping_warning", warn, EventSeverity.WARNING)
+
+        persisted = 0
+        for ep in endpoints:
+            result = await persist_endpoint(db, self._assessment_id, ep)
+            if result:
+                persisted += 1
+
+        await events.log(
+            "endpoint_mapping_complete",
+            f"Endpoint mapping: {persisted} endpoints discovered "
+            f"(robots.txt, sitemap.xml, Katana crawler)",
+        )
+        job.configuration_snapshot = {
+            "endpoints_discovered": len(endpoints),
+            "endpoints_persisted": persisted,
+        }
+        await db.flush()
+
+    async def _phase_configuration_assessment(
+        self,
+        db: AsyncSession,
+        job: ScanJob,
+        assessment: Assessment,
+        scope_snapshot: list[dict],
+        events: EventManager,
+    ) -> None:
+        """
+        Phase 5: Security headers, cookies, CORS, redirects, information disclosure.
+        """
+        from backend.core.finding_normalizer import NormalizedFinding, persist_findings_batch
+        from backend.modules.vulnerability_assessment.security_headers import check_security_headers
+        from backend.modules.vulnerability_assessment.cookie_assessment import check_cookies
+        from backend.modules.vulnerability_assessment.cors_assessment import check_cors
+        from backend.modules.vulnerability_assessment.redirect_assessment import check_redirects
+        from backend.modules.vulnerability_assessment.information_disclosure import (
+            check_information_disclosure,
+        )
+        from backend.modules.reconnaissance.live_host_detection import probe_host
+
+        target = assessment.target_url
+        is_https = target.startswith("https://")
+
+        await events.log("config_check_start", f"Running configuration checks against {target}")
+
+        # Probe the target to get headers and body
+        host_result = await probe_host(target)
+        headers = host_result.response_headers if host_result.reachable else {}
+        body = ""  # We don't store body in LiveHostResult — fetch separately for body checks
+        if host_result.reachable:
+            try:
+                import httpx as _httpx
+                async with _httpx.AsyncClient(
+                    follow_redirects=True, timeout=10, verify=False  # noqa: S501
+                ) as client:
+                    resp = await client.get(target)
+                    body = resp.text[:65536]
+                    # Merge any additional headers from this probe
+                    for k, v in resp.headers.items():
+                        headers[k] = v
+            except Exception as exc:
+                await events.log(
+                    "config_body_fetch_failed",
+                    f"Could not fetch response body: {exc}",
+                    EventSeverity.WARNING,
+                )
+
+        all_findings: list[NormalizedFinding] = []
+
+        # --- Security headers ---
+        for f in check_security_headers(headers, target, is_https):
+            all_findings.append(NormalizedFinding(
+                rule_id=f.rule_id,
+                title=f.title,
+                description=f.description,
+                severity=f.severity,
+                confidence=f.confidence,
+                evidence=f.evidence,
+                remediation=f.remediation,
+                affected_url=target,
+                owasp_mappings=f.owasp_mappings,
+                cwe_ids=f.cwe_ids,
+                references=f.references,
+                discovered_by="security_header_check",
+                vulnerability_type="Security Header",
+            ))
+
+        # --- Cookie checks ---
+        for f in check_cookies(headers, target, is_https):
+            all_findings.append(NormalizedFinding(
+                rule_id=f.rule_id,
+                title=f.title,
+                description=f.description,
+                severity=f.severity,
+                confidence=f.confidence,
+                evidence=f.evidence,
+                remediation=f.remediation,
+                affected_url=target,
+                owasp_mappings=f.owasp_mappings,
+                cwe_ids=f.cwe_ids,
+                discovered_by="cookie_check",
+                vulnerability_type="Cookie Security",
+            ))
+
+        # --- CORS ---
+        for f in await check_cors(target):
+            all_findings.append(NormalizedFinding(
+                rule_id=f.rule_id,
+                title=f.title,
+                description=f.description,
+                severity=f.severity,
+                confidence=f.confidence,
+                evidence=f.evidence,
+                remediation=f.remediation,
+                affected_url=target,
+                owasp_mappings=f.owasp_mappings,
+                cwe_ids=f.cwe_ids,
+                discovered_by="cors_check",
+                vulnerability_type="CORS Misconfiguration",
+            ))
+
+        # --- Redirect checks ---
+        for f in await check_redirects(target):
+            all_findings.append(NormalizedFinding(
+                rule_id=f.rule_id,
+                title=f.title,
+                description=f.description,
+                severity=f.severity,
+                confidence=f.confidence,
+                evidence=f.evidence,
+                remediation=f.remediation,
+                affected_url=target,
+                owasp_mappings=f.owasp_mappings,
+                cwe_ids=f.cwe_ids,
+                discovered_by="redirect_check",
+                vulnerability_type="Open Redirect",
+            ))
+
+        # --- Information disclosure ---
+        for f in await check_information_disclosure(target, headers, body):
+            all_findings.append(NormalizedFinding(
+                rule_id=f.rule_id,
+                title=f.title,
+                description=f.description,
+                severity=f.severity,
+                confidence=f.confidence,
+                evidence=f.evidence,
+                remediation=f.remediation,
+                affected_url=f.affected_url,
+                owasp_mappings=f.owasp_mappings,
+                cwe_ids=f.cwe_ids,
+                discovered_by="information_disclosure_check",
+                vulnerability_type="Information Disclosure",
+            ))
+
+        saved = await persist_findings_batch(db, self._assessment_id, all_findings)
+
+        await events.log(
+            "config_check_complete",
+            f"Configuration assessment: {len(all_findings)} potential issues found, "
+            f"{saved} persisted",
+        )
+        job.configuration_snapshot = {
+            "checks_run": ["security_headers", "cookies", "cors", "redirects", "info_disclosure"],
+            "issues_found": len(all_findings),
+            "findings_persisted": saved,
+        }
+        await db.flush()
+
+    async def _phase_vulnerability_assessment(
+        self,
+        db: AsyncSession,
+        job: ScanJob,
+        assessment: Assessment,
+        scope_snapshot: list[dict],
+        events: EventManager,
+    ) -> None:
+        """Phase 6: ZAP and Nuclei scanning. (Phase 4 continuation — ZAP/Nuclei adapters)"""
+        raise PhaseSkipped(
+            "ZAP/Nuclei scanner integration not yet implemented (Phase 4 continuation)"
+        )
+
+    async def _phase_result_normalization(
+        self,
+        db: AsyncSession,
+        job: ScanJob,
+        assessment: Assessment,
+        scope_snapshot: list[dict],
+        events: EventManager,
+    ) -> None:
+        """Phase 7: Count and summarise what was collected."""
+        from sqlalchemy import func, select
+        from backend.database.models import Asset, Endpoint, Technology
+
+        asset_count = (await db.execute(
+            select(func.count(Asset.id)).where(Asset.assessment_id == self._assessment_id)
+        )).scalar_one()
+        endpoint_count = (await db.execute(
+            select(func.count(Endpoint.id)).where(Endpoint.assessment_id == self._assessment_id)
+        )).scalar_one()
+        tech_count = (await db.execute(
+            select(func.count(Technology.id)).where(Technology.assessment_id == self._assessment_id)
+        )).scalar_one()
+
+        await events.log(
+            "normalization_complete",
+            f"Result normalization complete: {asset_count} assets, "
+            f"{endpoint_count} endpoints, {tech_count} technologies",
+        )
+
+    async def _phase_validation_review(
+        self,
+        db: AsyncSession,
+        job: ScanJob,
+        assessment: Assessment,
+        scope_snapshot: list[dict],
+        events: EventManager,
+    ) -> None:
+        """Phase 8: Mark all potential findings for review."""
+        await events.log(
+            "validation_review_complete",
+            "Validation review complete — findings ready for manual review",
+        )
+
+
+class PhaseSkipped(Exception):
+    """Raised when a phase is intentionally skipped (not yet implemented or not applicable)."""
+    pass

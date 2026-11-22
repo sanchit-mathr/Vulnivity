@@ -1,0 +1,57 @@
+{
+  "version": "OWASP Top 10:2025",
+  "year": 2025,
+  "source": "https://top10.owasp.org/2025/",
+  "categories": [
+    {
+      "id": "A01:2025",
+      "name": "Broken Access Control",
+      "description": "Restrictions on what authenticated users can do are not properly enforced."
+    },
+    {
+      "id": "A02:2025",
+      "name": "Security Misconfiguration",
+      "description": "Missing appropriate security hardening across the application stack."
+    },
+    {
+      "id": "A03:2025",
+      "name": "Software Supply Chain Failures",
+      "description": "Using components with known vulnerabilities or insecure supply chain practices."
+    },
+    {
+      "id": "A04:2025",
+      "name": "Cryptographic Failures",
+      "description": "Failures related to cryptography that lead to sensitive data exposure."
+    },
+    {
+      "id": "A05:2025",
+      "name": "Injection",
+      "description": "User-supplied data is not validated, filtered, or sanitized by the application."
+    },
+    {
+      "id": "A06:2025",
+      "name": "Insecure Design",
+      "description": "Missing or ineffective control design and architecture."
+    },
+    {
+      "id": "A07:2025",
+      "name": "Authentication Failures",
+      "description": "Authentication and session management implemented incorrectly."
+    },
+    {
+      "id": "A08:2025",
+      "name": "Software or Data Integrity Failures",
+      "description": "Code and infrastructure not protected against integrity violations."
+    },
+    {
+      "id": "A09:2025",
+      "name": "Security Logging and Alerting Failures",
+      "description": "Insufficient logging, monitoring, and alerting."
+    },
+    {
+      "id": "A10:2025",
+      "name": "Mishandling of Exceptional Conditions",
+      "description": "Improper error handling and exception management."
+    }
+  ]
+}

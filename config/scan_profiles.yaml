@@ -1,0 +1,57 @@
+# Vulnivity scan profile definitions
+
+profiles:
+  passive:
+    name: "Passive Assessment"
+    description: "Low-impact discovery and observation. No active probing."
+    active_scanning: false
+    allowed_modules:
+      - http_inspection
+      - security_headers
+      - cookie_analysis
+      - tls_assessment
+      - technology_detection
+      - limited_crawling
+      - zap_passive
+      - nuclei_passive
+    rate_limit_rps: 5
+    max_requests: 500
+    max_duration_seconds: 1800
+
+  standard:
+    name: "Standard Assessment"
+    description: "Controlled automated security assessment with active test requests."
+    active_scanning: true
+    allowed_modules:
+      - passive
+      - controlled_crawling
+      - zap_active_selected
+      - nuclei_approved
+      - configuration_checks
+      - known_vulnerability_checks
+    rate_limit_rps: 10
+    max_requests: 2000
+    max_duration_seconds: 3600
+
+  comprehensive:
+    name: "Comprehensive Assessment"
+    description: "Expanded assessment. Requires explicit authorization for all active techniques."
+    active_scanning: true
+    allowed_modules:
+      - standard
+      - authenticated_assessment
+      - expanded_scan_rules
+      - api_testing
+      - additional_manual_workflows
+      - expanded_cve_intelligence
+    rate_limit_rps: 10
+    max_requests: 5000
+    max_duration_seconds: 7200
+
+# Always disabled regardless of profile
+disabled_checks:
+  - destructive_testing
+  - denial_of_service
+  - brute_force
+  - unrestricted_exploitation
+  - automated_cve_exploitation

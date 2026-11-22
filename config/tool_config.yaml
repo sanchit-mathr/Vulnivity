@@ -1,0 +1,59 @@
+# Vulnivity external tool configuration
+# Paths can be overridden in .env
+
+tools:
+  zap:
+    name: "OWASP ZAP"
+    executable: ""  # Set in .env or leave blank to find in PATH
+    version_args: ["-version"]
+    timeout_seconds: 300
+    platform_notes: "Requires Java. On Windows, use ZAP GUI or WSL2."
+
+  nuclei:
+    name: "Nuclei"
+    executable: ""
+    version_args: ["-version"]
+    timeout_seconds: 300
+    approved_tags:
+      - cve
+      - misconfig
+      - exposures
+      - tech
+      - info
+    excluded_tags:
+      - dos
+      - fuzz
+      - bruteforce
+      - intrusive
+
+  nmap:
+    name: "Nmap"
+    executable: ""
+    version_args: ["--version"]
+    timeout_seconds: 120
+    default_flags: ["-sV", "--top-ports", "100", "-T3"]
+
+  subfinder:
+    name: "Subfinder"
+    executable: ""
+    version_args: ["-version"]
+    timeout_seconds: 120
+
+  httpx:
+    name: "httpx"
+    executable: ""
+    version_args: ["-version"]
+    timeout_seconds: 60
+
+  katana:
+    name: "Katana"
+    executable: ""
+    version_args: ["-version"]
+    timeout_seconds: 180
+
+  testssl:
+    name: "testssl.sh"
+    executable: ""
+    version_args: ["--version"]
+    timeout_seconds: 120
+    platform_notes: "Requires bash. On Windows, use WSL2."

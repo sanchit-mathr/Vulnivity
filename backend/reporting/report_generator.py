@@ -1,0 +1,155 @@
+"""
+Report generation orchestrator.
+
+Validates input, calls the PDF builder, saves the file, hashes it,
+and persists a Report record to the database.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import logging
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from backend.config import settings
+from backend.database.models import Assessment, Report, ReportStatus, ReportType
+from backend.reporting.report_data import build_report_data
+from backend.reporting.pdf_generator import generate_pdf
+from backend.reporting.report_validator import ValidationError, validate_report
+
+logger = logging.getLogger("Hacktivity.reporting.report_generator")
+
+
+async def _next_report_version(db: AsyncSession, assessment_id: str, report_type: str) -> int:
+    """Return the next version number for this assessment+type combination."""
+    result = await db.execute(
+        select(Report)
+        .where(
+            Report.assessment_id == assessment_id,
+            Report.report_type == report_type,
+        )
+    )
+    existing = result.scalars().all()
+    return len(existing) + 1
+
+
+async def generate_report(
+    db: AsyncSession,
+    assessment_id: str,
+    report_type: str,
+    prepared_by: str,
+    classification: str = "CONFIDENTIAL",
+    organization_override: str | None = None,
+) -> Report:
+    """
+    Full report generation pipeline:
+    1. Create a Report record with status=GENERATING
+    2. Build report data
+    3. Generate PDF
+    4. Validate PDF
+    5. Save file and update record with COMPLETED status
+
+    Returns the completed Report ORM object.
+    Raises on any error (record status is set to FAILED).
+    """
+    # Validate assessment exists
+    result = await db.execute(
+        select(Assessment).where(Assessment.id == assessment_id)
+    )
+    assessment = result.scalar_one_or_none()
+    if assessment is None:
+        raise ValueError(f"Assessment {assessment_id} not found")
+
+    # Validate report type
+    try:
+        report_type_enum = ReportType(report_type)
+    except ValueError:
+        raise ValueError(
+            f"Invalid report_type '{report_type}'. Must be 'executive_summary' or 'full_technical'."
+        )
+
+    # Create pending Report record
+    report_id = str(uuid.uuid4())
+    report_code = f"RPT-{assessment.assessment_code}-{report_type_enum.value[:4].upper()}"
+    version = await _next_report_version(db, assessment_id, report_type_enum)
+
+    report = Report(
+        id=report_id,
+        assessment_id=assessment_id,
+        report_code=report_code,
+        report_type=report_type_enum,
+        report_version=version,
+        generated_by=prepared_by,
+        status=ReportStatus.GENERATING,
+        metadata_={
+            "classification": classification,
+            "organization_override": organization_override,
+        },
+    )
+    db.add(report)
+    await db.flush()
+
+    output_path: Path | None = None
+
+    try:
+        # Build data
+        logger.info("Building report data for assessment %s", assessment_id)
+        report_data = await build_report_data(
+            db=db,
+            assessment_id=assessment_id,
+            report_id=report_id,
+            report_type=report_type_enum.value,
+            report_version=version,
+            prepared_by=prepared_by,
+            organization_override=organization_override,
+            classification=classification,
+        )
+
+        # Determine output path
+        reports_dir = settings.reports_dir / assessment.assessment_code
+        reports_dir.mkdir(parents=True, exist_ok=True)
+        filename = f"{report_code}_v{version}.pdf"
+        output_path = reports_dir / filename
+
+        # Generate PDF
+        logger.info("Generating PDF: %s", output_path)
+        generate_pdf(report_data, output_path=output_path)
+
+        # Validate PDF
+        validate_report(
+            pdf_path=output_path,
+            report_type=report_type_enum.value,
+            expected_finding_count=sum(report_data.finding_counts.values()),
+        )
+
+        # Compute SHA-256 hash
+        pdf_bytes = output_path.read_bytes()
+        file_hash = hashlib.sha256(pdf_bytes).hexdigest()
+
+        # Update record
+        report.file_path = str(output_path)
+        report.file_hash = file_hash
+        report.generated_at = datetime.now(timezone.utc)
+        report.status = ReportStatus.COMPLETED
+        await db.flush()
+
+        logger.info(
+            "Report %s generated successfully: %s (%d bytes, SHA256=%s...)",
+            report_code, output_path.name, len(pdf_bytes), file_hash[:8],
+        )
+        return report
+
+    except Exception as exc:
+        logger.error("Report generation failed for %s: %s", assessment_id, exc, exc_info=True)
+        report.status = ReportStatus.FAILED
+        report.metadata_ = {
+            **(report.metadata_ or {}),
+            "error": str(exc),
+        }
+        await db.flush()
+        raise
