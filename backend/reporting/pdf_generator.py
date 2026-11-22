@@ -7,8 +7,8 @@ Supports two report types: ``executive_summary`` and ``full_technical``.
 
 from __future__ import annotations
 
-import io
 import logging
+import tempfile
 from pathlib import Path
 from typing import IO
 
@@ -155,26 +155,8 @@ def _build_toc_section(toc: TableOfContents) -> list:
     return [toc_title, toc, PageBreak()]
 
 
-def generate_pdf(
-    data: ReportData,
-    output_path: str | Path | None = None,
-) -> bytes:
-    """
-    Build the PDF and return its bytes.
-    If output_path is given, also write to that path.
-    """
-    buffer = io.BytesIO()
-
-    doc = _HacktivityDocTemplate(
-        buffer,
-        report_data=data,
-        pagesize=A4,
-        rightMargin=MARGIN,
-        leftMargin=MARGIN,
-        topMargin=MARGIN,
-        bottomMargin=MARGIN,
-    )
-
+def _build_story(doc: "_HacktivityDocTemplate", data: ReportData) -> list:
+    """Assemble the flowable story list for the given report type."""
     story: list = []
 
     # Cover page (no header/footer)
@@ -216,14 +198,58 @@ def generate_pdf(
 
         story.extend(build_remediation_roadmap(data))
 
-    doc.multiBuild(story)
+    return story
 
-    pdf_bytes = buffer.getvalue()
 
+def generate_pdf(
+    data: ReportData,
+    output_path: str | Path | None = None,
+) -> bytes:
+    """
+    Build the PDF and return its bytes.
+    If output_path is given, also write to that path.
+
+    ReportLab's BaseDocTemplate requires a real file path (not a BytesIO) on
+    all platforms when using multiBuild.  We write to a temporary file and
+    read the bytes back so callers always get the PDF as bytes regardless of
+    whether output_path is set.
+    """
+    # Determine where to write the PDF
     if output_path is not None:
-        path = Path(output_path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(pdf_bytes)
-        logger.info("PDF written to %s (%d bytes)", path, len(pdf_bytes))
+        dest = Path(output_path)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        tmp_path = str(dest)
+        use_temp = False
+    else:
+        tmp_fd, tmp_path = tempfile.mkstemp(suffix=".pdf")
+        import os
+        os.close(tmp_fd)
+        use_temp = True
 
-    return pdf_bytes
+    try:
+        doc = _HacktivityDocTemplate(
+            tmp_path,
+            report_data=data,
+            pagesize=A4,
+            rightMargin=MARGIN,
+            leftMargin=MARGIN,
+            topMargin=MARGIN,
+            bottomMargin=MARGIN,
+        )
+
+        story = _build_story(doc, data)
+        doc.multiBuild(story)
+
+        pdf_bytes = Path(tmp_path).read_bytes()
+
+        if output_path is not None:
+            logger.info("PDF written to %s (%d bytes)", tmp_path, len(pdf_bytes))
+
+        return pdf_bytes
+
+    finally:
+        if use_temp:
+            try:
+                Path(tmp_path).unlink(missing_ok=True)
+            except OSError:
+                pass

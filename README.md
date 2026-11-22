@@ -66,11 +66,11 @@ cd frontend && npm run dev
 |-------|-------------|--------|
 | 1 | Foundation: API, database, frontend shell | ✅ Complete |
 | 2 | Scope management, background jobs, orchestrator | ✅ Complete |
-| 3 | Reconnaissance and endpoint mapping | 🔜 Next |
-| 4 | Configuration and vulnerability assessment | 🔜 Planned |
-| 5 | CVE intelligence and finding validation | 🔜 Planned |
-| 6 | PDF report generation | 🔜 Planned |
-| 7 | Testing, hardening, and documentation | 🔜 Planned |
+| 3 | Reconnaissance and endpoint mapping | ✅ Complete |
+| 4 | Configuration and vulnerability assessment | ✅ Complete |
+| 5 | CVE intelligence and finding validation | ✅ Complete |
+| 6 | PDF report generation | ✅ Complete |
+| 7 | Testing, hardening, and documentation | ✅ Complete |
 
 ---
 

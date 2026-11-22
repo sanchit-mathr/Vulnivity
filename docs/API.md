@@ -163,6 +163,53 @@ Validation status values: `potential` | `under_investigation` | `confirmed` | `f
 
 ---
 
+## Reports
+
+| Method | Path | Description |
+|--------|------|-------------|
+| POST | `/assessments/{id}/reports` | Generate a new report for an assessment |
+| GET | `/reports` | List all reports (optional `?assessment_id=` filter) |
+| GET | `/reports/{id}` | Get a single report |
+| GET | `/reports/{id}/download` | Download the PDF file |
+| POST | `/reports/{id}/regenerate` | Regenerate a report with the same parameters |
+
+### Generate Report — Request Body
+
+```json
+{
+  "report_type": "full_technical",
+  "prepared_by": "Security Analyst",
+  "classification": "CONFIDENTIAL"
+}
+```
+
+Report types: `executive_summary` | `full_technical`
+
+### Report Response
+
+```json
+{
+  "id": "3fa85f64-5717-4562-b3fc-2c963f66afa6",
+  "assessment_id": "...",
+  "report_code": "RPT-VAPT-001-FULL",
+  "report_type": "full_technical",
+  "report_version": 1,
+  "status": "completed",
+  "generated_by": "Security Analyst",
+  "generated_at": "2025-01-15T10:00:00Z",
+  "file_path": "/path/to/report.pdf",
+  "file_hash": "sha256-hex-string",
+  "created_at": "2025-01-15T10:00:00Z"
+}
+```
+
+Status values: `generating` | `completed` | `failed`
+
+The `GET /reports/{id}/download` endpoint streams the PDF with `Content-Type: application/pdf`.
+The report must have `status: completed` before download is available (returns 409 otherwise).
+
+---
+
 ## Response Formats
 
 All endpoints return JSON.
