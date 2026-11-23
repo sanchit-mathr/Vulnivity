@@ -22,7 +22,7 @@ from backend.reporting.report_data import build_report_data
 from backend.reporting.pdf_generator import generate_pdf
 from backend.reporting.report_validator import ValidationError, validate_report
 
-logger = logging.getLogger("Hacktivity.reporting.report_generator")
+logger = logging.getLogger("Vulnivity.reporting.report_generator")
 
 
 async def _next_report_version(db: AsyncSession, assessment_id: str, report_type: str) -> int:

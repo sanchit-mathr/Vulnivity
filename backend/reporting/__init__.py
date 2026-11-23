@@ -1,1 +1,1 @@
-"""Hacktivity PDF reporting package."""
+"""Vulnivity PDF reporting package."""

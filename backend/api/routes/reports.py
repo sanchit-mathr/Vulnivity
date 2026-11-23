@@ -19,7 +19,7 @@ from backend.database.database import get_db
 from backend.database.models import Assessment, Report, ReportStatus
 from backend.reporting.report_generator import generate_report
 
-logger = logging.getLogger("Hacktivity.api.reports")
+logger = logging.getLogger("Vulnivity.api.reports")
 router = APIRouter(tags=["Reports"])
 
 
@@ -163,7 +163,7 @@ async def regenerate_report(
         raise HTTPException(status_code=404, detail="Report not found")
 
     meta = old_report.metadata_ or {}
-    prepared_by = old_report.generated_by or "Hacktivity"
+    prepared_by = old_report.generated_by or "Vulnivity"
     classification = meta.get("classification", "CONFIDENTIAL")
     organization_override = meta.get("organization_override")
 

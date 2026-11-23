@@ -13,7 +13,7 @@ class ReportGenerateRequest(BaseModel):
         description="'executive_summary' or 'full_technical'",
     )
     prepared_by: str = Field(
-        "Hacktivity",
+        "Vulnivity",
         min_length=1,
         max_length=255,
     )

@@ -15,7 +15,7 @@ import logging
 import re
 from pathlib import Path
 
-logger = logging.getLogger("Hacktivity.reporting.report_validator")
+logger = logging.getLogger("Vulnivity.reporting.report_validator")
 
 # Minimal PDF text extraction without external dependencies
 _PDF_MAGIC = b"%PDF"

@@ -39,7 +39,7 @@ from backend.reporting.templates.detailed_findings import build_detailed_finding
 from backend.reporting.templates.remediation_roadmap import build_remediation_roadmap
 from backend.reporting.templates.appendices import build_appendices
 
-logger = logging.getLogger("Hacktivity.reporting.pdf_generator")
+logger = logging.getLogger("Vulnivity.reporting.pdf_generator")
 
 PAGE_W, PAGE_H = A4
 MARGIN = 2 * cm
@@ -48,7 +48,7 @@ HEADER_BG = colors.HexColor("#1A1A2E")
 ACCENT = colors.HexColor("#E94560")
 
 
-class _HacktivityDocTemplate(BaseDocTemplate):
+class _VulnivityDocTemplate(BaseDocTemplate):
     """Custom doc template with header, footer, and TOC support."""
 
     def __init__(
@@ -122,7 +122,7 @@ class _HacktivityDocTemplate(BaseDocTemplate):
         canvas.drawString(
             MARGIN + 4,
             PAGE_H - MARGIN - 0.42 * cm,
-            f"Hacktivity VAPT Report — {self.report_data.assessment_code}",
+            f"Vulnivity VAPT Report — {self.report_data.assessment_code}",
         )
         canvas.drawRightString(
             PAGE_W - MARGIN - 4,
@@ -155,7 +155,7 @@ def _build_toc_section(toc: TableOfContents) -> list:
     return [toc_title, toc, PageBreak()]
 
 
-def _build_story(doc: "_HacktivityDocTemplate", data: ReportData) -> list:
+def _build_story(doc: "_VulnivityDocTemplate", data: ReportData) -> list:
     """Assemble the flowable story list for the given report type."""
     story: list = []
 
@@ -227,7 +227,7 @@ def generate_pdf(
         use_temp = True
 
     try:
-        doc = _HacktivityDocTemplate(
+        doc = _VulnivityDocTemplate(
             tmp_path,
             report_data=data,
             pagesize=A4,

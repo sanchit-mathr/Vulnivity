@@ -105,7 +105,7 @@ function AssessmentReportCard({
     try {
       await api.post(`/assessments/${assessment.id}/reports`, {
         report_type: reportType,
-        prepared_by: 'Hacktivity',
+        prepared_by: 'Vulnivity',
         classification: 'CONFIDENTIAL',
       })
       onGenerated()
