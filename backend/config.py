@@ -22,12 +22,12 @@ class Settings(BaseSettings):
     # Application
     app_name: str = "Vulnivity"
     app_host: str = "127.0.0.1"
-    app_port: int = 8000
+    app_port: int = 8080
     debug: bool = False
     secret_key: str = "dev-secret-key-change-in-production"
 
     # Database
-    database_url: str = f"sqlite+aiosqlite:///{BASE_DIR}/data/database/Vulnivity.db"
+    database_url: str = f"sqlite+aiosqlite:///{BASE_DIR}/data/database/vulnivity.db"
 
     # Data directories
     data_dir: Path = BASE_DIR / "data"
@@ -51,14 +51,26 @@ class Settings(BaseSettings):
     max_discovered_urls: int = 500
     max_response_size_kb: int = 5120
 
-    # Tool paths (empty string = find in PATH)
-    zap_executable: str = ""
-    nuclei_executable: str = ""
-    nmap_executable: str = ""
+    # Tool paths (empty string = find in PATH; absolute path overrides PATH lookup)
     subfinder_executable: str = ""
     httpx_executable: str = ""
     katana_executable: str = ""
+    nuclei_executable: str = ""
+    nmap_executable: str = ""
+    zap_executable: str = ""
     testssl_executable: str = ""
+
+    # Absolute fallback paths — used when the tool is not on PATH
+    SUBFINDER_PATH: str = r"C:\Users\sanchit mathur\go\bin\subfinder.exe"
+    HTTPX_PATH: str = r"C:\Users\sanchit mathur\go\bin\httpx.exe"
+    KATANA_PATH: str = r"C:\Users\sanchit mathur\go\bin\katana.exe"
+    NUCLEI_PATH: str = r"C:\Users\sanchit mathur\go\bin\nuclei.exe"
+    NMAP_PATH: str = r"D:\tools\Nmap\nmap.exe"
+    ZAP_PATH: str = r"C:\Program Files\ZAP\Zed Attack Proxy\ZAP.exe"
+
+    # ZAP daemon settings
+    ZAP_API_KEY: str = ""
+    ZAP_PORT: int = 8080
 
     # CVE intelligence
     nvd_api_key: str = ""

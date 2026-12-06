@@ -11,6 +11,7 @@ Output: XML parsed via Python's xml.etree.ElementTree (no external deps).
 from __future__ import annotations
 
 import logging
+import os
 import xml.etree.ElementTree as ET
 from typing import Any
 
@@ -30,6 +31,24 @@ class NmapAdapter(BaseScannerAdapter):
     @property
     def tool_name(self) -> str:
         return "nmap"
+
+    def _resolve_executable(self) -> str | None:
+        """Resolve nmap: explicit override → PATH → absolute fallback from config."""
+        if self._executable_override:
+            return self._executable_override
+        import shutil
+        found = shutil.which("nmap")
+        if found:
+            return found
+        # Fallback to absolute path from config
+        try:
+            from backend.config import settings
+            fallback = settings.NMAP_PATH
+        except Exception:
+            fallback = r"D:\tools\Nmap\nmap.exe"
+        if fallback and os.path.isfile(fallback):
+            return fallback
+        return None
 
     def _build_arguments(self, target: str, config: dict[str, Any]) -> list[str]:
         exe = self._resolve_executable() or "nmap"

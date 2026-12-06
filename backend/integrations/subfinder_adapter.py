@@ -13,9 +13,10 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from typing import Any
 
-from backend.integrations.base_adapter import BaseScannerAdapter, ExecutionResult
+from backend.integrations.base_adapter import BaseScannerAdapter, ExecutionResult, ToolAvailability
 
 logger = logging.getLogger("Vulnivity.integrations.subfinder")
 
@@ -28,6 +29,24 @@ class SubfinderAdapter(BaseScannerAdapter):
     @property
     def tool_name(self) -> str:
         return "subfinder"
+
+    def _resolve_executable(self) -> str | None:
+        """Resolve subfinder: explicit override → PATH → absolute fallback from config."""
+        if self._executable_override:
+            return self._executable_override
+        import shutil
+        found = shutil.which("subfinder")
+        if found:
+            return found
+        # Fallback to absolute path from config
+        try:
+            from backend.config import settings
+            fallback = settings.SUBFINDER_PATH
+        except Exception:
+            fallback = r"C:\Users\sanchit mathur\go\bin\subfinder.exe"
+        if fallback and os.path.isfile(fallback):
+            return fallback
+        return None
 
     def _build_arguments(self, target: str, config: dict[str, Any]) -> list[str]:
         exe = self._resolve_executable() or "subfinder"

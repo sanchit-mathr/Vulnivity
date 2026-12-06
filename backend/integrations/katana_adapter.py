@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from typing import Any
 from urllib.parse import urljoin, urlparse
 
@@ -28,6 +29,24 @@ class KatanaAdapter(BaseScannerAdapter):
     @property
     def tool_name(self) -> str:
         return "katana"
+
+    def _resolve_executable(self) -> str | None:
+        """Resolve katana: explicit override → PATH → absolute fallback from config."""
+        if self._executable_override:
+            return self._executable_override
+        import shutil
+        found = shutil.which("katana")
+        if found:
+            return found
+        # Fallback to absolute path from config
+        try:
+            from backend.config import settings
+            fallback = settings.KATANA_PATH
+        except Exception:
+            fallback = r"C:\Users\sanchit mathur\go\bin\katana.exe"
+        if fallback and os.path.isfile(fallback):
+            return fallback
+        return None
 
     def _build_arguments(self, target: str, config: dict[str, Any]) -> list[str]:
         exe = self._resolve_executable() or "katana"

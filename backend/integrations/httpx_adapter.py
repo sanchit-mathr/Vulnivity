@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import subprocess
 from typing import Any
 
@@ -37,13 +38,62 @@ class HttpxAdapter(BaseScannerAdapter):
     def tool_name(self) -> str:
         return "httpx"
 
+    def _resolve_executable(self) -> str | None:
+        """Resolve httpx: explicit override → PATH → absolute fallback from config."""
+        if self._executable_override:
+            return self._executable_override
+        import shutil
+        found = shutil.which("httpx")
+        if found:
+            return found
+        # Fallback to absolute path from config
+        try:
+            from backend.config import settings
+            fallback = settings.HTTPX_PATH
+        except Exception:
+            fallback = r"C:\Users\sanchit mathur\go\bin\httpx.exe"
+        if fallback and os.path.isfile(fallback):
+            return fallback
+        return None
+
+    def _resolve_pd_httpx(self) -> str | None:
+        """
+        Find projectdiscovery/httpx specifically.
+        First tries the absolute fallback path (always PD httpx), then PATH.
+        Returns the exe path if confirmed PD, else None.
+        """
+        # Try absolute path first — it is always PD httpx
+        try:
+            from backend.config import settings
+            abs_path = settings.HTTPX_PATH
+        except Exception:
+            abs_path = r"C:\Users\sanchit mathur\go\bin\httpx.exe"
+        if abs_path and os.path.isfile(abs_path):
+            return abs_path
+        import shutil
+        found = shutil.which("httpx")
+        return found if found else None
+
     def check_availability(self) -> ToolAvailability:
         """
         Override to distinguish projectdiscovery/httpx from the Python pip httpx script.
         Both may appear on PATH as 'httpx' but they accept different arguments.
+        When the PATH binary fails the PD check, retries with the absolute path from config.
         """
         if self._cached_availability is not None:
             return self._cached_availability
+
+        def _probe_exe(exe: str) -> bool:
+            """Return True if exe is projectdiscovery/httpx."""
+            try:
+                probe = subprocess.run(
+                    [exe, "-version"],
+                    capture_output=True, text=True, timeout=5,
+                )
+                combined = (probe.stdout + probe.stderr).lower()
+                return "projectdiscovery" in combined or "current version" in combined
+            except Exception:
+                return False
 
         exe = self._resolve_executable()
         if exe is None:
@@ -55,30 +105,35 @@ class HttpxAdapter(BaseScannerAdapter):
             self._cached_availability = result
             return result
 
-        # Probe: projectdiscovery httpx responds to -version with "Current Version: ..."
-        try:
-            probe = subprocess.run(
-                [exe, "-version"],
-                capture_output=True, text=True, timeout=5,
-            )
-            combined = (probe.stdout + probe.stderr).lower()
-            if "projectdiscovery" in combined or "current version" in combined:
-                result = ToolAvailability(available=True, executable_path=exe)
-            else:
-                # Likely the Python httpx CLI from pip — not what we need
-                result = ToolAvailability(
-                    available=False,
-                    error=(
-                        "Found 'httpx' on PATH but it appears to be the Python httpx CLI "
-                        "(pip package), not projectdiscovery/httpx. "
-                        "Install the correct tool or set HTTPX_EXECUTABLE in .env."
-                    ),
-                    platform_notes=self.PLATFORM_NOTES,
-                )
-        except Exception:
-            # Cannot determine — mark available and let execution fail naturally
+        # First probe: whatever _resolve_executable found
+        if _probe_exe(exe):
             result = ToolAvailability(available=True, executable_path=exe)
+            self._cached_availability = result
+            return result
 
+        # PATH binary failed PD check — retry with absolute path from config
+        try:
+            from backend.config import settings
+            abs_path = settings.HTTPX_PATH
+        except Exception:
+            abs_path = r"C:\Users\sanchit mathur\go\bin\httpx.exe"
+
+        if abs_path and os.path.isfile(abs_path) and abs_path != exe:
+            if _probe_exe(abs_path):
+                result = ToolAvailability(available=True, executable_path=abs_path)
+                self._cached_availability = result
+                return result
+
+        # Both probes failed PD detection
+        result = ToolAvailability(
+            available=False,
+            error=(
+                "Found 'httpx' on PATH but it appears to be the Python httpx CLI "
+                "(pip package), not projectdiscovery/httpx. "
+                "Install the correct tool or set HTTPX_PATH in .env."
+            ),
+            platform_notes=self.PLATFORM_NOTES,
+        )
         self._cached_availability = result
         return result
 
