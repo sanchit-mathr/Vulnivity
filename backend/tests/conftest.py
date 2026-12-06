@@ -52,11 +52,20 @@ async def db_session():
 
 @pytest_asyncio.fixture
 async def client(db_session: AsyncSession):
-    """AsyncClient wired to the FastAPI app with the test database injected."""
+    """AsyncClient wired to the FastAPI app with the test database injected.
+
+    Auth is bypassed for tests: require_auth is overridden to return 'test-user'.
+    """
+    from backend.core.auth import require_auth
+
     async def override_get_db():
         yield db_session
 
+    async def override_require_auth() -> str:
+        return "test-user"
+
     app.dependency_overrides[get_db] = override_get_db
+    app.dependency_overrides[require_auth] = override_require_auth
     async with AsyncClient(
         transport=ASGITransport(app=app), base_url="http://test"
     ) as ac:

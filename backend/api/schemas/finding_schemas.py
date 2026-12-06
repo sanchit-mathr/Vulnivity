@@ -32,6 +32,9 @@ class FindingCreate(BaseModel):
     cwe_ids: list[str] | None = None
     references: list[str] | None = None
     discovered_by: str | None = None
+    cvss_version: str | None = None
+    cvss_score: float | None = None
+    cvss_vector: str | None = None
 
 
 class FindingUpdate(BaseModel):

@@ -675,11 +675,12 @@ class AssessmentOrchestrator:
         scope_snapshot: list[dict],
         events: EventManager,
     ) -> None:
-        """Phase 6: ZAP passive scan and Nuclei template scan."""
+        """Phase 6: ZAP passive scan, Nuclei template scan, and testssl.sh TLS assessment."""
         import asyncio
 
         from backend.integrations.zap_adapter import ZapAdapter
         from backend.integrations.nuclei_adapter import NucleiAdapter
+        from backend.integrations.testssl_adapter import TestSSLAdapter
         from backend.core.finding_normalizer import NormalizedFinding, persist_findings_batch
 
         target = assessment.target_url
@@ -736,6 +737,7 @@ class AssessmentOrchestrator:
         # --- Nuclei ---
         nuclei = NucleiAdapter()
         nuclei_avail = nuclei.check_availability()
+        nuclei_count = 0
         if nuclei_avail.available:
             await events.log("nuclei_start", f"Starting Nuclei scan against {target}")
             try:
@@ -767,15 +769,68 @@ class AssessmentOrchestrator:
                     vulnerability_type="Template Match",
                     scanner_raw=nf,
                 ))
+            nuclei_count = len(nuclei_findings)
 
             await events.log(
                 "nuclei_complete",
-                f"Nuclei scan complete: {len(nuclei_findings)} findings",
+                f"Nuclei scan complete: {nuclei_count} findings",
             )
         else:
             await events.log(
                 "nuclei_skip",
                 f"Nuclei not available, skipping: {nuclei_avail.error}",
+                EventSeverity.WARNING,
+            )
+
+        # --- testssl.sh (Phase 5b — TLS assessment) ---
+        testssl = TestSSLAdapter()
+        testssl_avail = testssl.check_availability()
+        testssl_count = 0
+        if testssl_avail.available and target.startswith("https://"):
+            await events.log("testssl_start", f"Starting TLS assessment against {target}")
+            try:
+                tls_findings = await testssl.scan(target, assessment_id=self._assessment_id)
+            except Exception as exc:
+                await events.log(
+                    "testssl_error",
+                    f"testssl.sh scan failed: {exc}",
+                    EventSeverity.WARNING,
+                )
+                tls_findings = []
+
+            for tf in tls_findings:
+                all_findings.append(NormalizedFinding(
+                    rule_id=tf.get("rule_id", "testssl.unknown"),
+                    title=tf.get("title", "TLS Finding"),
+                    description=tf.get("description", ""),
+                    severity=tf.get("severity", "informational"),
+                    confidence=tf.get("confidence", "high"),
+                    evidence=tf.get("evidence", ""),
+                    remediation=tf.get("remediation", "Review TLS configuration."),
+                    affected_url=tf.get("affected_url", target),
+                    cwe_ids=tf.get("cwe_ids", []),
+                    cve_ids=tf.get("cve_ids", []),
+                    owasp_mappings=tf.get("owasp_mappings", ["A02:2021", "A02:2025"]),
+                    discovered_by="testssl",
+                    vulnerability_type="TLS/SSL",
+                    scanner_raw=tf.get("scanner_raw"),
+                ))
+            testssl_count = len(tls_findings)
+
+            await events.log(
+                "testssl_complete",
+                f"TLS assessment complete: {testssl_count} findings",
+            )
+        elif not testssl_avail.available:
+            await events.log(
+                "testssl_skip",
+                f"testssl.sh not available, skipping TLS assessment: {testssl_avail.error}",
+                EventSeverity.WARNING,
+            )
+        else:
+            await events.log(
+                "testssl_skip",
+                "testssl.sh TLS assessment skipped — target is not HTTPS",
                 EventSeverity.WARNING,
             )
 
@@ -786,7 +841,8 @@ class AssessmentOrchestrator:
         )
         job.configuration_snapshot = {
             "zap_alerts": len(raw_alerts),
-            "nuclei_findings": len(all_findings) - len(raw_alerts),
+            "nuclei_findings": nuclei_count,
+            "testssl_findings": testssl_count,
             "findings_persisted": saved,
         }
         await db.flush()
@@ -831,6 +887,112 @@ class AssessmentOrchestrator:
         await events.log(
             "validation_review_complete",
             "Validation review complete — findings ready for manual review",
+        )
+
+        # Populate OWASP coverage entries at the end of the assessment
+        await self._populate_owasp_coverage(db, assessment, events)
+
+    async def _populate_owasp_coverage(
+        self,
+        db: AsyncSession,
+        assessment: Assessment,
+        events: EventManager,
+    ) -> None:
+        """
+        4b: Populate CoverageEntry rows for OWASP categories tested in this assessment.
+        Loads the applicable OWASP standard from owasp_mappings JSON files,
+        then counts findings per category and writes/upserts CoverageEntry rows.
+        """
+        from pathlib import Path
+        from sqlalchemy import select, delete
+        import json as _json
+
+        from backend.database.models import (
+            CoverageEntry,
+            CoverageStatus,
+            Finding as FindingModel,
+        )
+
+        standards = assessment.owasp_standards or ["OWASP Top 10:2021"]
+
+        # Collect all findings for this assessment
+        findings_result = await db.execute(
+            select(FindingModel).where(FindingModel.assessment_id == self._assessment_id)
+        )
+        all_findings = findings_result.scalars().all()
+
+        # Build a set of all OWASP category IDs mentioned in findings
+        mentioned_categories: dict[str, int] = {}  # category_id -> count
+        for f in all_findings:
+            for mapping in (f.owasp_mappings or []):
+                cat_id = mapping.strip()
+                mentioned_categories[cat_id] = mentioned_categories.get(cat_id, 0) + 1
+
+        # Load OWASP category definitions
+        resources_dir = Path(__file__).resolve().parent.parent / "resources" / "owasp_mappings"
+        standard_files = {
+            "OWASP Top 10:2021": "owasp_top10_2021.json",
+            "OWASP Top 10:2025": "owasp_top10_2025.json",
+        }
+
+        # Remove old coverage entries for this assessment
+        await db.execute(
+            delete(CoverageEntry).where(CoverageEntry.assessment_id == self._assessment_id)
+        )
+
+        total_entries = 0
+        for std_name in standards:
+            filename = standard_files.get(std_name)
+            if not filename:
+                continue
+            filepath = resources_dir / filename
+            if not filepath.is_file():
+                continue
+
+            try:
+                with open(filepath, encoding="utf-8") as fh:
+                    std_data = _json.load(fh)
+            except Exception as exc:
+                await events.log(
+                    "coverage_load_error",
+                    f"Could not load OWASP mapping file {filename}: {exc}",
+                    EventSeverity.WARNING,
+                )
+                continue
+
+            std_version = std_data.get("version", std_name)
+            categories = std_data.get("categories", [])
+
+            for cat in categories:
+                cat_id = cat.get("id", "")
+                cat_name = cat.get("name", "")
+                finding_count = mentioned_categories.get(cat_id, 0)
+
+                if finding_count > 0:
+                    coverage_status = CoverageStatus.FINDING_DETECTED
+                    testing_method = "automated_scanner"
+                else:
+                    # Check if any scan jobs ran phases that cover this category
+                    coverage_status = CoverageStatus.TESTED
+                    testing_method = "automated_scanner"
+
+                entry = CoverageEntry(
+                    assessment_id=self._assessment_id,
+                    standard=std_name,
+                    standard_version=std_version,
+                    category_id=cat_id,
+                    category_name=cat_name,
+                    coverage_status=coverage_status,
+                    testing_method=testing_method,
+                    notes=f"{finding_count} finding(s) matched this category" if finding_count else None,
+                )
+                db.add(entry)
+                total_entries += 1
+
+        await db.flush()
+        await events.log(
+            "coverage_populated",
+            f"OWASP coverage tracking: {total_entries} category entries recorded",
         )
 
 

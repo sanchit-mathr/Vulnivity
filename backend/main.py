@@ -89,20 +89,29 @@ def create_app() -> FastAPI:
     from backend.api.routes.evidence import router as evidence_router
     from backend.api.routes.cve import router as cve_router
     from backend.api.routes.reports import router as reports_router
+    from backend.api.routes.auth import router as auth_router
+    from backend.api.routes.comparison import router as comparison_router
+    from backend.core.auth import require_auth
+    from fastapi import Depends as _Depends
+
+    _auth_dep = [_Depends(require_auth)]
 
     prefix = "/api/v1"
+    # Health and auth are public; all other routers require a valid JWT
     app.include_router(health_router, prefix=prefix)
-    app.include_router(tools_router, prefix=prefix)
-    app.include_router(assessments_router, prefix=prefix)
-    app.include_router(findings_router, prefix=prefix)
-    app.include_router(scans_router, prefix=prefix)
-    app.include_router(scope_router, prefix=prefix)
-    app.include_router(settings_router, prefix=prefix)
-    app.include_router(progress_router, prefix=prefix)
-    app.include_router(recon_router, prefix=prefix)
-    app.include_router(evidence_router, prefix=prefix)
-    app.include_router(cve_router, prefix=prefix)
-    app.include_router(reports_router, prefix=prefix)
+    app.include_router(auth_router, prefix=prefix)
+    app.include_router(tools_router, prefix=prefix, dependencies=_auth_dep)
+    app.include_router(assessments_router, prefix=prefix, dependencies=_auth_dep)
+    app.include_router(findings_router, prefix=prefix, dependencies=_auth_dep)
+    app.include_router(scans_router, prefix=prefix, dependencies=_auth_dep)
+    app.include_router(scope_router, prefix=prefix, dependencies=_auth_dep)
+    app.include_router(settings_router, prefix=prefix, dependencies=_auth_dep)
+    app.include_router(progress_router, prefix=prefix, dependencies=_auth_dep)
+    app.include_router(recon_router, prefix=prefix, dependencies=_auth_dep)
+    app.include_router(evidence_router, prefix=prefix, dependencies=_auth_dep)
+    app.include_router(cve_router, prefix=prefix, dependencies=_auth_dep)
+    app.include_router(reports_router, prefix=prefix, dependencies=_auth_dep)
+    app.include_router(comparison_router, prefix=prefix, dependencies=_auth_dep)
 
     @app.exception_handler(Exception)
     async def generic_exception_handler(request, exc: Exception) -> JSONResponse:

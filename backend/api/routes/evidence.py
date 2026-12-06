@@ -195,3 +195,75 @@ async def delete_evidence(evidence_id: str, db: AsyncSession = Depends(get_db)) 
         delete_evidence_file(ev.file_path)
     await db.delete(ev)
     await db.flush()
+
+
+@router.post(
+    "/findings/{finding_id}/capture-evidence",
+    response_model=EvidenceResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def capture_evidence(
+    finding_id: str,
+    db: AsyncSession = Depends(get_db),
+) -> EvidenceResponse:
+    """
+    4f: Capture evidence from the finding's affected URL.
+
+    Sends an HTTP GET to the affected URL (scope is not checked here — the URL
+    came from an already-scoped finding), captures response headers and a
+    truncated body (first 4096 bytes), and stores them as evidence.
+    """
+    import httpx as _httpx
+
+    finding_result = await db.execute(select(Finding).where(Finding.id == finding_id))
+    finding = finding_result.scalar_one_or_none()
+    if finding is None:
+        raise HTTPException(status_code=404, detail="Finding not found")
+
+    target_url = finding.affected_endpoint
+    if not target_url:
+        raise HTTPException(status_code=400, detail="Finding has no affected endpoint to probe")
+
+    assessment_result = await db.execute(
+        select(Assessment.assessment_code).where(Assessment.id == finding.assessment_id)
+    )
+    assessment_code = assessment_result.scalar_one_or_none()
+    if not assessment_code:
+        raise HTTPException(status_code=404, detail="Assessment not found")
+
+    # Probe the target
+    try:
+        async with _httpx.AsyncClient(
+            follow_redirects=True, timeout=10, verify=False  # noqa: S501
+        ) as client:
+            response = await client.get(target_url, headers={"User-Agent": "Vulnivity-EvidenceCapture/1.0"})
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"Could not reach target URL: {exc}")
+
+    # Build capture content: status line + headers + truncated body
+    headers_text = "\n".join(f"{k}: {v}" for k, v in response.headers.items())
+    body_preview = response.text[:4096]
+    captured_content = (
+        f"HTTP {response.status_code} {response.reason_phrase}\n"
+        f"{headers_text}\n\n"
+        f"[Body (first 4096 bytes)]\n{body_preview}"
+    )
+
+    description = f"Captured evidence from {target_url} (HTTP {response.status_code})"
+
+    evidence = Evidence(
+        finding_id=finding_id,
+        assessment_id=finding.assessment_id,
+        evidence_type=EvidenceType.HTTP_RESPONSE,
+        file_path=None,
+        file_hash=None,
+        description=description,
+        content=captured_content,
+        sanitized=False,
+    )
+    db.add(evidence)
+    await db.flush()
+    await db.refresh(evidence)
+
+    logger.info("Evidence captured from %s for finding %s", target_url, finding_id)
+    return EvidenceResponse.model_validate(evidence)

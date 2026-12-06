@@ -45,10 +45,11 @@ export default function FindingDetail() {
   const [cvssScore, setCvssScore] = useState('')
   const [cvssVector, setCvssVector] = useState('')
 
-  // Evidence text
+  // Evidence
   const [evidenceText, setEvidenceText] = useState('')
   const [evidenceDesc, setEvidenceDesc] = useState('')
   const [evidenceMsg, setEvidenceMsg] = useState<string | null>(null)
+  const [capturing, setCapturing] = useState(false)
 
   useEffect(() => {
     if (!id) return
@@ -126,6 +127,26 @@ export default function FindingDetail() {
       setTimeout(() => setEvidenceMsg(null), 2000)
     } catch (err: any) {
       setEvidenceMsg(`Failed: ${err.message}`)
+    }
+  }
+
+  // 4f: Capture evidence — calls the backend to probe the affected URL
+  async function captureEvidence() {
+    if (!id || !finding?.affected_endpoint) return
+    setCapturing(true)
+    setEvidenceMsg(null)
+    try {
+      const res = await fetch(`/api/v1/findings/${id}/capture-evidence`, { method: 'POST' })
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}))
+        throw new Error(data.detail ?? `HTTP ${res.status}`)
+      }
+      setEvidenceMsg('Evidence captured successfully')
+      setTimeout(() => setEvidenceMsg(null), 3000)
+    } catch (err: any) {
+      setEvidenceMsg(`Capture failed: ${err.message}`)
+    } finally {
+      setCapturing(false)
     }
   }
 
@@ -325,9 +346,17 @@ export default function FindingDetail() {
             onChange={(e) => setEvidenceText(e.target.value)}
           />
         </Field>
-        <div className="flex gap-2 items-center">
+        <div className="flex gap-2 items-center flex-wrap">
           <button className="btn-secondary text-sm" onClick={addEvidenceText} disabled={!evidenceText.trim()}>
             <Upload size={14} className="inline mr-1" /> Save Evidence
+          </button>
+          <button
+            className="btn-secondary text-sm"
+            onClick={captureEvidence}
+            disabled={capturing || !finding.affected_endpoint}
+            title={!finding.affected_endpoint ? 'No affected endpoint set' : 'Probe the affected URL and capture HTTP response'}
+          >
+            {capturing ? 'Capturing…' : '📷 Capture Evidence'}
           </button>
           {evidenceMsg && <span className="text-xs text-gray-400">{evidenceMsg}</span>}
         </div>

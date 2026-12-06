@@ -1,9 +1,11 @@
 /**
  * Base API client using the browser's fetch API.
  * All requests go to /api/v1 which Vite proxies to the FastAPI backend.
+ * JWT token is read from localStorage and attached as a Bearer header.
  */
 
 const BASE_URL = '/api/v1'
+const TOKEN_KEY = 'vulnivity_token'
 
 export class ApiError extends Error {
   constructor(
@@ -15,24 +17,38 @@ export class ApiError extends Error {
   }
 }
 
+function getToken(): string | null {
+  return localStorage.getItem(TOKEN_KEY)
+}
+
 async function request<T>(
   method: string,
   path: string,
   body?: unknown,
 ): Promise<T> {
   const url = `${BASE_URL}${path}`
-  const init: RequestInit = {
-    method,
-    headers: {
-      'Content-Type': 'application/json',
-      Accept: 'application/json',
-    },
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'application/json',
   }
+  const token = getToken()
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`
+  }
+
+  const init: RequestInit = { method, headers }
   if (body !== undefined) {
     init.body = JSON.stringify(body)
   }
 
   const response = await fetch(url, init)
+
+  if (response.status === 401) {
+    // Clear stale token and reload to show login page
+    localStorage.removeItem(TOKEN_KEY)
+    window.location.reload()
+    throw new ApiError(401, 'Session expired. Please log in again.')
+  }
 
   if (!response.ok) {
     let detail = `HTTP ${response.status}`

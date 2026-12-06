@@ -7,18 +7,25 @@ import {
   Wrench,
   Settings,
   ShieldCheck,
+  LogOut,
+  GitCompare,
 } from 'lucide-react'
 
 const navItems = [
   { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
   { to: '/assessments', label: 'Assessments', icon: ClipboardList },
+  { to: '/assessments/compare', label: 'Compare', icon: GitCompare },
   { to: '/findings', label: 'Findings', icon: Bug },
   { to: '/reports', label: 'Reports', icon: FileText },
   { to: '/tools', label: 'Tools', icon: Wrench },
   { to: '/settings', label: 'Settings', icon: Settings },
 ]
 
-export default function Sidebar() {
+interface Props {
+  onLogout?: () => void
+}
+
+export default function Sidebar({ onLogout }: Props) {
   return (
     <aside className="w-56 flex-shrink-0 bg-surface-800 border-r border-surface-600 flex flex-col">
       {/* Brand */}
@@ -48,8 +55,16 @@ export default function Sidebar() {
         ))}
       </nav>
 
-      {/* Version */}
-      <div className="px-4 py-3 border-t border-surface-600">
+      {/* Footer */}
+      <div className="px-4 py-3 border-t border-surface-600 space-y-2">
+        {onLogout && (
+          <button
+            onClick={onLogout}
+            className="flex items-center gap-2 text-xs text-gray-500 hover:text-gray-300 w-full"
+          >
+            <LogOut size={12} /> Sign out
+          </button>
+        )}
         <p className="text-xs text-gray-600">v0.4.0 · All phases</p>
       </div>
     </aside>

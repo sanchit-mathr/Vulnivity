@@ -4,6 +4,7 @@ Reconnaissance and mapping results API.
 GET /assessments/{id}/assets       — discovered assets (hosts, subdomains, services)
 GET /assessments/{id}/endpoints    — discovered endpoints/routes
 GET /assessments/{id}/technologies — identified technologies
+GET /assessments/{id}/coverage     — OWASP coverage entries (4b)
 """
 
 import logging
@@ -15,7 +16,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.database.database import get_db
-from backend.database.models import Asset, Endpoint, Technology
+from backend.database.models import Asset, CoverageEntry, Endpoint, Technology
 from backend.database.repositories import AssessmentRepository
 
 logger = logging.getLogger("Vulnivity.api.reconnaissance")
@@ -133,6 +134,38 @@ async def list_technologies(
         .order_by(Technology.detected_at)
     )
     return [TechnologyResponse.model_validate(t) for t in result.scalars().all()]
+
+
+class CoverageEntryResponse(BaseModel):
+    id: str
+    assessment_id: str
+    standard: str
+    standard_version: str
+    category_id: str
+    category_name: str
+    coverage_status: str
+    testing_method: str | None
+    notes: str | None
+    updated_at: datetime
+    model_config = {"from_attributes": True}
+
+
+@router.get("/assessments/{assessment_id}/coverage", response_model=list[CoverageEntryResponse])
+async def list_coverage(
+    assessment_id: str,
+    db: AsyncSession = Depends(get_db),
+) -> list[CoverageEntryResponse]:
+    """4b: Return OWASP coverage entries for a completed assessment."""
+    repo = AssessmentRepository(db)
+    if not await repo.get_by_id(assessment_id):
+        raise HTTPException(status_code=404, detail="Assessment not found")
+
+    result = await db.execute(
+        select(CoverageEntry)
+        .where(CoverageEntry.assessment_id == assessment_id)
+        .order_by(CoverageEntry.standard, CoverageEntry.category_id)
+    )
+    return [CoverageEntryResponse.model_validate(e) for e in result.scalars().all()]
 
 
 @router.get("/assessments/{assessment_id}/recon-summary", response_model=ReconSummaryResponse)

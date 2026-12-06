@@ -7,6 +7,8 @@ import type { Severity, Assessment } from '../types'
 
 const SEVERITIES: Severity[] = ['critical', 'high', 'medium', 'low', 'informational']
 
+const CVSS_VERSIONS = ['4.0', '3.1', '3.0', '2.0']
+
 export default function NewFinding() {
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -30,6 +32,9 @@ export default function NewFinding() {
     remediation_guidance: '',
     owasp_mappings: '',
     cwe_ids: '',
+    cvss_version: '',
+    cvss_score: '',
+    cvss_vector: '',
   })
 
   useEffect(() => {
@@ -59,6 +64,9 @@ export default function NewFinding() {
         remediation_guidance: form.remediation_guidance || undefined,
         owasp_mappings: form.owasp_mappings ? form.owasp_mappings.split(',').map(s => s.trim()).filter(Boolean) : undefined,
         cwe_ids: form.cwe_ids ? form.cwe_ids.split(',').map(s => s.trim()).filter(Boolean) : undefined,
+        cvss_version: form.cvss_version || undefined,
+        cvss_score: form.cvss_score ? parseFloat(form.cvss_score) : undefined,
+        cvss_vector: form.cvss_vector || undefined,
         discovered_by: 'manual',
       }
       const created = await findingService.create(payload)
@@ -159,6 +167,41 @@ export default function NewFinding() {
           <div>
             <label className="label">CWE IDs (comma-separated)</label>
             <input className="input text-sm" placeholder="CWE-79, CWE-116" value={form.cwe_ids} onChange={e => set('cwe_ids', e.target.value)} />
+          </div>
+        </div>
+
+        <div className="card space-y-4">
+          <h2 className="text-sm font-semibold text-gray-300 uppercase tracking-wide">CVSS Score</h2>
+          <div className="grid grid-cols-3 gap-4">
+            <div>
+              <label className="label">CVSS Version</label>
+              <select className="input text-sm" value={form.cvss_version} onChange={e => set('cvss_version', e.target.value)}>
+                <option value="">— none —</option>
+                {CVSS_VERSIONS.map(v => <option key={v} value={v}>{v}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="label">CVSS Score (0–10)</label>
+              <input
+                className="input text-sm"
+                type="number"
+                min="0"
+                max="10"
+                step="0.1"
+                placeholder="e.g. 7.5"
+                value={form.cvss_score}
+                onChange={e => set('cvss_score', e.target.value)}
+              />
+            </div>
+            <div>
+              <label className="label">CVSS Vector</label>
+              <input
+                className="input text-sm font-mono"
+                placeholder="CVSS:4.0/AV:N/..."
+                value={form.cvss_vector}
+                onChange={e => set('cvss_vector', e.target.value)}
+              />
+            </div>
           </div>
         </div>
 
