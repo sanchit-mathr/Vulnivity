@@ -71,6 +71,7 @@ export default function AssessmentDetails() {
   // Subscribe to WebSocket while running
   const startWebSocket = useCallback(() => {
     if (!id) return
+    setPollingFallback(false)
     wsCleanupRef.current?.()
     const cleanup = progressService.subscribe(
       id,
