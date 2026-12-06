@@ -158,6 +158,15 @@ class BaseScannerAdapter(ABC):
         args = self._build_arguments(target, config)
         effective_timeout = timeout or self.DEFAULT_TIMEOUT
 
+        # Apply per-assessment scan rate limiting if assessment_id is provided
+        assessment_id = config.get("assessment_id")
+        if assessment_id:
+            from backend.core.rate_limiter import get_scan_limiter_registry
+            from backend.config import settings as _settings
+            registry = get_scan_limiter_registry()
+            rate_limiter = await registry.get(assessment_id, float(_settings.request_rate_limit))
+            await rate_limiter.acquire()
+
         logger.info(
             "[%s] Executing: %s (timeout=%ds)",
             self.tool_name,

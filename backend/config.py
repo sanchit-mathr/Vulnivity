@@ -61,12 +61,12 @@ class Settings(BaseSettings):
     testssl_executable: str = ""
 
     # Absolute fallback paths — used when the tool is not on PATH
-    SUBFINDER_PATH: str = r"C:\Users\sanchit mathur\go\bin\subfinder.exe"
-    HTTPX_PATH: str = r"C:\Users\sanchit mathur\go\bin\httpx.exe"
-    KATANA_PATH: str = r"C:\Users\sanchit mathur\go\bin\katana.exe"
-    NUCLEI_PATH: str = r"C:\Users\sanchit mathur\go\bin\nuclei.exe"
-    NMAP_PATH: str = r"D:\tools\Nmap\nmap.exe"
-    ZAP_PATH: str = r"C:\Program Files\ZAP\Zed Attack Proxy\ZAP.exe"
+    SUBFINDER_PATH: str = ""  # Set in .env if not in PATH
+    HTTPX_PATH: str = ""  # Set in .env if not in PATH
+    NMAP_PATH: str = ""  # Set in .env if not in PATH
+    KATANA_PATH: str = ""  # Set in .env if not in PATH
+    NUCLEI_PATH: str = ""  # Set in .env if not in PATH
+    ZAP_PATH: str = ""  # Set in .env if not in PATH
 
     # ZAP daemon settings
     ZAP_API_KEY: str = ""

@@ -128,6 +128,44 @@ async def update_assessment(
     return AssessmentResponse.model_validate(assessment)
 
 
+@router.post("/{assessment_id}/reschedule", response_model=AssessmentResponse)
+async def reschedule_assessment(
+    assessment_id: str,
+    db: AsyncSession = Depends(get_db),
+) -> AssessmentResponse:
+    """Reset a completed or failed assessment so it can be re-scanned from scratch."""
+    from sqlalchemy import delete as _delete
+    from backend.database.models import Finding, ScanJob
+
+    repo = AssessmentRepository(db)
+    assessment = await repo.get_by_id(assessment_id)
+    if assessment is None:
+        raise HTTPException(status_code=404, detail="Assessment not found")
+
+    # Delete existing findings for this assessment
+    await db.execute(_delete(Finding).where(Finding.assessment_id == assessment_id))
+
+    # Delete existing scan jobs for this assessment
+    await db.execute(_delete(ScanJob).where(ScanJob.assessment_id == assessment_id))
+
+    # Reset assessment state
+    updated = await repo.update(
+        assessment_id,
+        {
+            "status": AssessmentStatus.PENDING,
+            "started_at": None,
+            "completed_at": None,
+            "scope_snapshot": None,
+            "configuration_snapshot": None,
+        },
+    )
+    if updated is None:
+        raise HTTPException(status_code=500, detail="Failed to reset assessment state")
+
+    logger.info("Assessment rescheduled: %s", assessment_id)
+    return AssessmentResponse.model_validate(updated)
+
+
 @router.delete("/{assessment_id}", response_model=MessageResponse)
 async def delete_assessment(
     assessment_id: str,

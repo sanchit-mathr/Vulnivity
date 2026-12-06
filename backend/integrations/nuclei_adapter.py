@@ -50,7 +50,7 @@ class NucleiAdapter(BaseScannerAdapter):
             from backend.config import settings
             fallback = settings.NUCLEI_PATH
         except Exception:
-            fallback = r"C:\Users\sanchit mathur\go\bin\nuclei.exe"
+            fallback = ""
         if fallback and os.path.isfile(fallback):
             return fallback
         return None
@@ -214,6 +214,7 @@ class NucleiAdapter(BaseScannerAdapter):
         template_paths: list[str] | None = None,
         extra_args: list[str] | None = None,
         timeout: int | None = None,
+        assessment_id: str | None = None,
     ) -> list[dict[str, Any]]:
         """
         Run Nuclei against target.
@@ -223,6 +224,7 @@ class NucleiAdapter(BaseScannerAdapter):
             template_paths: Optional list of template file/directory paths.
             extra_args: Optional list of additional CLI arguments (each as separate element).
             timeout: Override default timeout in seconds.
+            assessment_id: Assessment identifier for per-scan rate limiting.
 
         Returns:
             List of normalized finding dicts.
@@ -232,6 +234,8 @@ class NucleiAdapter(BaseScannerAdapter):
             config["template_paths"] = template_paths
         if extra_args:
             config["extra_args"] = extra_args
+        if assessment_id:
+            config["assessment_id"] = assessment_id
 
         result = await self.execute(target, config=config, timeout=timeout)
         parsed = self.parse_output(result)

@@ -60,8 +60,8 @@ class ZapAdapter(BaseScannerAdapter):
         if cfg:
             if getattr(cfg, "zap_executable", ""):
                 return cfg.zap_executable
-            return getattr(cfg, "ZAP_PATH", r"C:\Program Files\ZAP\Zed Attack Proxy\ZAP.exe")
-        return r"C:\Program Files\ZAP\Zed Attack Proxy\ZAP.exe"
+            return getattr(cfg, "ZAP_PATH", "")
+        return ""
 
     @property
     def _api_key(self) -> str:

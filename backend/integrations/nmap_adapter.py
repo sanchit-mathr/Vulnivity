@@ -45,7 +45,7 @@ class NmapAdapter(BaseScannerAdapter):
             from backend.config import settings
             fallback = settings.NMAP_PATH
         except Exception:
-            fallback = r"D:\tools\Nmap\nmap.exe"
+            fallback = ""
         if fallback and os.path.isfile(fallback):
             return fallback
         return None

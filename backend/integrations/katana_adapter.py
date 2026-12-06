@@ -43,7 +43,7 @@ class KatanaAdapter(BaseScannerAdapter):
             from backend.config import settings
             fallback = settings.KATANA_PATH
         except Exception:
-            fallback = r"C:\Users\sanchit mathur\go\bin\katana.exe"
+            fallback = ""
         if fallback and os.path.isfile(fallback):
             return fallback
         return None

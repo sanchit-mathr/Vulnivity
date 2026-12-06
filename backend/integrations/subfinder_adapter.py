@@ -43,7 +43,7 @@ class SubfinderAdapter(BaseScannerAdapter):
             from backend.config import settings
             fallback = settings.SUBFINDER_PATH
         except Exception:
-            fallback = r"C:\Users\sanchit mathur\go\bin\subfinder.exe"
+            fallback = ""
         if fallback and os.path.isfile(fallback):
             return fallback
         return None

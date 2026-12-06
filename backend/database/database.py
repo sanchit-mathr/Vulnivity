@@ -44,7 +44,19 @@ async def get_db() -> AsyncGenerator[AsyncSession, None]:
 
 
 async def init_db() -> None:
-    """Create all tables that do not yet exist. Called at application startup."""
-    async with engine.begin() as conn:
-        from backend.database import models  # noqa: F401 — registers models with Base
-        await conn.run_sync(Base.metadata.create_all)
+    """Run Alembic migrations to head. Called at application startup."""
+    import asyncio
+    import subprocess
+    import sys
+
+    def _run_alembic_upgrade() -> None:
+        from alembic.config import Config
+        from alembic import command as alembic_command
+        from pathlib import Path
+
+        # Locate alembic.ini relative to this file: vulnivity/alembic.ini
+        alembic_ini = Path(__file__).resolve().parent.parent.parent / "alembic.ini"
+        alembic_cfg = Config(str(alembic_ini))
+        alembic_command.upgrade(alembic_cfg, "head")
+
+    await asyncio.to_thread(_run_alembic_upgrade)

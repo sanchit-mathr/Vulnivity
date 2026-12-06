@@ -188,7 +188,10 @@ class AssessmentOrchestrator:
             fatal = False
             try:
                 await _update_job(db, job, JobStatus.RUNNING)
-                await runner(db, job, assessment, scope_snapshot, events)
+                await asyncio.wait_for(
+                    runner(db, job, assessment, scope_snapshot, events),
+                    timeout=settings.max_scan_duration_seconds,
+                )
                 await _update_job(db, job, JobStatus.COMPLETED)
                 await events.log(
                     f"phase_complete_{idx + 1}",
@@ -204,6 +207,16 @@ class AssessmentOrchestrator:
                 await repo.update(self._assessment_id, {"status": AssessmentStatus.CANCELED})
                 await db.commit()
                 return
+            except asyncio.TimeoutError:
+                await _update_job(db, job, JobStatus.SKIPPED, "Phase timed out")
+                await events.log(
+                    f"phase_timeout_{idx + 1}",
+                    f"Phase '{_PHASES[idx]}' exceeded max_scan_duration_seconds "
+                    f"({settings.max_scan_duration_seconds}s) and was skipped",
+                    EventSeverity.WARNING,
+                )
+                all_ok = False
+                # Non-fatal — continue to next phase
             except ScopeValidationError as exc:
                 await _update_job(db, job, JobStatus.FAILED, str(exc))
                 await events.log("scope_validation_failed", f"Scope validation failed: {exc}", EventSeverity.ERROR)
@@ -724,7 +737,7 @@ class AssessmentOrchestrator:
         if nuclei_avail.available:
             await events.log("nuclei_start", f"Starting Nuclei scan against {target}")
             try:
-                nuclei_findings = await nuclei.scan(target)
+                nuclei_findings = await nuclei.scan(target, assessment_id=self._assessment_id)
             except Exception as exc:
                 await events.log(
                     "nuclei_error",

@@ -51,7 +51,7 @@ class HttpxAdapter(BaseScannerAdapter):
             from backend.config import settings
             fallback = settings.HTTPX_PATH
         except Exception:
-            fallback = r"C:\Users\sanchit mathur\go\bin\httpx.exe"
+            fallback = ""
         if fallback and os.path.isfile(fallback):
             return fallback
         return None
@@ -67,7 +67,7 @@ class HttpxAdapter(BaseScannerAdapter):
             from backend.config import settings
             abs_path = settings.HTTPX_PATH
         except Exception:
-            abs_path = r"C:\Users\sanchit mathur\go\bin\httpx.exe"
+            abs_path = ""
         if abs_path and os.path.isfile(abs_path):
             return abs_path
         import shutil
@@ -90,8 +90,14 @@ class HttpxAdapter(BaseScannerAdapter):
                     [exe, "-version"],
                     capture_output=True, text=True, timeout=5,
                 )
-                combined = (probe.stdout + probe.stderr).lower()
-                return "projectdiscovery" in combined or "current version" in combined
+                version_output = probe.stdout + probe.stderr
+                if "projectdiscovery" not in version_output.lower() and "current version" not in version_output.lower():
+                    logger.warning(
+                        "httpx binary found but it appears to be the Python httpx CLI, "
+                        "not projectdiscovery/httpx. Treating as unavailable."
+                    )
+                    return False
+                return True
             except Exception:
                 return False
 
@@ -116,7 +122,7 @@ class HttpxAdapter(BaseScannerAdapter):
             from backend.config import settings
             abs_path = settings.HTTPX_PATH
         except Exception:
-            abs_path = r"C:\Users\sanchit mathur\go\bin\httpx.exe"
+            abs_path = ""
 
         if abs_path and os.path.isfile(abs_path) and abs_path != exe:
             if _probe_exe(abs_path):

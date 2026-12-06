@@ -1,0 +1,73 @@
+import os
+from logging.config import fileConfig
+
+from sqlalchemy import engine_from_config, pool
+
+from alembic import context
+
+# Alembic Config object — provides access to values in alembic.ini.
+config = context.config
+
+# Set up Python logging from the ini file.
+if config.config_file_name is not None:
+    fileConfig(config.config_file_name)
+
+# Import the SQLAlchemy Base and register all models so autogenerate can see them.
+from backend.database.database import Base  # noqa: E402
+import backend.database.models  # noqa: F401, E402 — registers all models with Base
+
+target_metadata = Base.metadata
+
+# Resolve the database URL from the environment (or the app settings) at migration
+# time.  Alembic uses a synchronous engine, so the aiosqlite driver is replaced with
+# the plain sqlite driver.
+def _get_url() -> str:
+    # Prefer DATABASE_URL from environment so CI/CD can override it.
+    url = os.environ.get("DATABASE_URL")
+    if not url:
+        try:
+            from backend.config import settings
+            url = settings.database_url
+        except Exception:
+            url = "sqlite:///./data/database/vulnivity.db"
+    # Convert async driver (aiosqlite) to sync for Alembic.
+    return url.replace("sqlite+aiosqlite://", "sqlite://")
+
+
+def run_migrations_offline() -> None:
+    """Run migrations without an active DB connection (outputs SQL to stdout)."""
+    url = _get_url()
+    context.configure(
+        url=url,
+        target_metadata=target_metadata,
+        literal_binds=True,
+        dialect_opts={"paramstyle": "named"},
+    )
+
+    with context.begin_transaction():
+        context.run_migrations()
+
+
+def run_migrations_online() -> None:
+    """Run migrations against a live database connection."""
+    # Override the URL from alembic.ini with the resolved one.
+    configuration = config.get_section(config.config_ini_section, {})
+    configuration["sqlalchemy.url"] = _get_url()
+
+    connectable = engine_from_config(
+        configuration,
+        prefix="sqlalchemy.",
+        poolclass=pool.NullPool,
+    )
+
+    with connectable.connect() as connection:
+        context.configure(connection=connection, target_metadata=target_metadata)
+
+        with context.begin_transaction():
+            context.run_migrations()
+
+
+if context.is_offline_mode():
+    run_migrations_offline()
+else:
+    run_migrations_online()
