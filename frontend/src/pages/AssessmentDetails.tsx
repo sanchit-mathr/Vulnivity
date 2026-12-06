@@ -1,12 +1,13 @@
 import { useEffect, useState, useCallback, useRef } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { Play, AlertTriangle, ExternalLink, StopCircle, RefreshCw } from 'lucide-react'
+import { Play, AlertTriangle, ExternalLink, StopCircle, RefreshCw, Pencil, Plus, Trash2 } from 'lucide-react'
 import { assessmentService } from '../services/assessmentService'
 import { progressService, ProgressSnapshot } from '../services/progressService'
 import { api } from '../services/api'
 import type { Assessment } from '../types'
 import StatusBadge from '../components/common/StatusBadge'
 import LoadingSpinner from '../components/common/LoadingSpinner'
+import EditAssessmentModal from '../components/assessments/EditAssessmentModal'
 
 function elapsed(secs: number | null): string {
   if (secs === null) return '—'
@@ -42,7 +43,15 @@ export default function AssessmentDetails() {
   const [actionMsg, setActionMsg] = useState<string | null>(null)
   const [starting, setStarting] = useState(false)
   const [canceling, setCanceling] = useState(false)
+  const [showEdit, setShowEdit] = useState(false)
   const wsCleanupRef = useRef<(() => void) | null>(null)
+
+  // Scope management state
+  const [scopeType, setScopeType] = useState('domain')
+  const [scopeValue, setScopeValue] = useState('')
+  const [scopeAllowed, setScopeAllowed] = useState(true)
+  const [addingScope, setAddingScope] = useState(false)
+  const [scopeMsg, setScopeMsg] = useState<string | null>(null)
 
   const loadAssessment = useCallback(async () => {
     if (!id) return
@@ -118,6 +127,39 @@ export default function AssessmentDetails() {
     }
   }
 
+  async function addScope(e: React.FormEvent) {
+    e.preventDefault()
+    if (!id || !scopeValue.trim()) return
+    setAddingScope(true)
+    setScopeMsg(null)
+    try {
+      await api.post(`/assessments/${id}/scope`, {
+        scope_type: scopeType,
+        scope_value: scopeValue.trim(),
+        is_allowed: scopeAllowed,
+      })
+      setScopeValue('')
+      setScopeMsg('Scope entry added.')
+      await loadAssessment()
+    } catch (err: any) {
+      setScopeMsg(err?.detail ?? 'Failed to add scope entry.')
+    } finally {
+      setAddingScope(false)
+    }
+  }
+
+  async function removeScope(entryId: string) {
+    if (!id) return
+    setScopeMsg(null)
+    try {
+      await api.delete(`/assessments/${id}/scope/${entryId}`)
+      setScopeMsg('Scope entry removed.')
+      await loadAssessment()
+    } catch (err: any) {
+      setScopeMsg(err?.detail ?? 'Failed to remove scope entry.')
+    }
+  }
+
   if (loading) return <div className="flex justify-center py-16"><LoadingSpinner size={32} /></div>
   if (error || !assessment) return <div className="card border-red-700 text-red-300">{error ?? 'Not found'}</div>
 
@@ -126,6 +168,15 @@ export default function AssessmentDetails() {
 
   return (
     <div className="max-w-3xl space-y-5">
+      {/* Edit modal */}
+      {showEdit && (
+        <EditAssessmentModal
+          assessment={assessment}
+          onClose={() => setShowEdit(false)}
+          onSaved={(updated) => { setAssessment(updated); setShowEdit(false) }}
+        />
+      )}
+
       {/* Header */}
       <div className="flex items-start justify-between">
         <div>
@@ -138,6 +189,13 @@ export default function AssessmentDetails() {
           </p>
         </div>
         <div className="flex gap-2">
+          <button
+            className="btn-secondary flex items-center gap-2 text-sm"
+            onClick={() => setShowEdit(true)}
+          >
+            <Pencil size={14} />
+            Edit
+          </button>
           {assessment.status === 'pending' && (
             <button
               className="btn-primary flex items-center gap-2 text-sm"
@@ -341,13 +399,67 @@ export default function AssessmentDetails() {
                 >
                   {entry.scope_type}
                 </span>
-                <span className="font-mono text-xs text-gray-300">{entry.scope_value}</span>
+                <span className="font-mono text-xs text-gray-300 flex-1">{entry.scope_value}</span>
                 {entry.description && (
-                  <span className="text-gray-500 text-xs ml-auto">{entry.description}</span>
+                  <span className="text-gray-500 text-xs">{entry.description}</span>
                 )}
+                <button
+                  className="ml-auto text-gray-600 hover:text-red-400 transition-colors flex-shrink-0"
+                  title="Remove scope entry"
+                  onClick={() => removeScope(entry.id)}
+                >
+                  <Trash2 size={13} />
+                </button>
               </div>
             ))}
           </div>
+        )}
+
+        {/* Add scope entry form */}
+        <form onSubmit={addScope} className="flex flex-wrap items-end gap-2 pt-2 border-t border-surface-600">
+          <div>
+            <label className="block text-xs text-gray-500 mb-1">Type</label>
+            <select
+              className="input text-sm py-1"
+              value={scopeType}
+              onChange={(e) => setScopeType(e.target.value)}
+            >
+              {['domain', 'hostname', 'ip_address', 'cidr', 'url_path', 'exclusion'].map((t) => (
+                <option key={t} value={t}>{t}</option>
+              ))}
+            </select>
+          </div>
+          <div className="flex-1 min-w-[160px]">
+            <label className="block text-xs text-gray-500 mb-1">Value</label>
+            <input
+              className="input text-sm py-1 w-full"
+              placeholder="e.g. example.com"
+              value={scopeValue}
+              onChange={(e) => setScopeValue(e.target.value)}
+              required
+            />
+          </div>
+          <div className="flex items-center gap-1">
+            <input
+              type="checkbox"
+              id="scope-allowed"
+              checked={scopeAllowed}
+              onChange={(e) => setScopeAllowed(e.target.checked)}
+              className="accent-accent"
+            />
+            <label htmlFor="scope-allowed" className="text-xs text-gray-400">Allowed</label>
+          </div>
+          <button
+            type="submit"
+            className="btn-secondary flex items-center gap-1 text-sm py-1"
+            disabled={addingScope || !scopeValue.trim()}
+          >
+            <Plus size={13} />
+            {addingScope ? 'Adding…' : 'Add'}
+          </button>
+        </form>
+        {scopeMsg && (
+          <p className="text-xs text-blue-400">{scopeMsg}</p>
         )}
       </div>
 

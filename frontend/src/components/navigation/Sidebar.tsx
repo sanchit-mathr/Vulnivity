@@ -50,7 +50,7 @@ export default function Sidebar() {
 
       {/* Version */}
       <div className="px-4 py-3 border-t border-surface-600">
-        <p className="text-xs text-gray-600">v0.3.0 · Phase 4</p>
+        <p className="text-xs text-gray-600">v0.4.0 · All phases</p>
       </div>
     </aside>
   )

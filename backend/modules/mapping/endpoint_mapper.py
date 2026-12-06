@@ -47,6 +47,7 @@ async def map_endpoints(
     max_urls: int = 300,
     rate_limit: int = 10,
     timeout: int = 180,
+    assessment_id: str | None = None,
 ) -> tuple[list[DiscoveredEndpoint], str | None]:
     """
     Discover endpoints for target_url.
@@ -68,6 +69,7 @@ async def map_endpoints(
         target_url, scope_manager,
         depth=depth, max_urls=max_urls,
         rate_limit=rate_limit, timeout=timeout,
+        assessment_id=assessment_id,
     )
     endpoints.extend(katana_eps)
     if warn:
@@ -143,15 +145,20 @@ async def _run_katana(
     max_urls: int,
     rate_limit: int,
     timeout: int,
+    assessment_id: str | None = None,
 ) -> tuple[list[DiscoveredEndpoint], str | None]:
     adapter = KatanaAdapter()
     avail = adapter.check_availability()
     if not avail.available:
         return [], f"Katana not installed — crawler skipped. {avail.platform_notes or ''}"
 
+    config: dict = {"depth": depth, "max_urls": max_urls, "rate_limit": rate_limit}
+    if assessment_id:
+        config["assessment_id"] = assessment_id
+
     result = await adapter.execute(
         target_url,
-        config={"depth": depth, "max_urls": max_urls, "rate_limit": rate_limit},
+        config=config,
         timeout=timeout + 10,
     )
     if not result.success and not result.stdout.strip():

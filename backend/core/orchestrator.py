@@ -377,6 +377,7 @@ class AssessmentOrchestrator:
             assessment.target_url,
             scope_mgr,
             rate_limit=settings.request_rate_limit,
+            assessment_id=self._assessment_id,
         )
         if warn:
             await events.log("recon_warning", warn, EventSeverity.WARNING)
@@ -394,7 +395,7 @@ class AssessmentOrchestrator:
         )
 
         # --- Live host probe for primary target ---
-        host_result = await probe_host(assessment.target_url)
+        host_result = await probe_host(assessment.target_url, assessment_id=self._assessment_id)
         if host_result.reachable:
             await persist_live_host(db, self._assessment_id, host_result)
             await events.log(
@@ -436,7 +437,7 @@ class AssessmentOrchestrator:
             deduplicate,
         )
 
-        host_result = await probe_host(assessment.target_url)
+        host_result = await probe_host(assessment.target_url, assessment_id=self._assessment_id)
         all_detections = []
 
         if host_result.reachable:
@@ -494,6 +495,7 @@ class AssessmentOrchestrator:
             depth=3,
             max_urls=settings.max_discovered_urls,
             rate_limit=settings.request_rate_limit,
+            assessment_id=self._assessment_id,
         )
         if warn:
             await events.log("mapping_warning", warn, EventSeverity.WARNING)
@@ -542,7 +544,7 @@ class AssessmentOrchestrator:
         await events.log("config_check_start", f"Running configuration checks against {target}")
 
         # Probe the target to get headers and body
-        host_result = await probe_host(target)
+        host_result = await probe_host(target, assessment_id=self._assessment_id)
         headers = host_result.response_headers if host_result.reachable else {}
         body = ""  # We don't store body in LiveHostResult — fetch separately for body checks
         if host_result.reachable:

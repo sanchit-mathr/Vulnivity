@@ -142,8 +142,20 @@ async def reschedule_assessment(
     if assessment is None:
         raise HTTPException(status_code=404, detail="Assessment not found")
 
-    # Delete existing findings for this assessment
-    await db.execute(_delete(Finding).where(Finding.assessment_id == assessment_id))
+    # Block reschedule while a scan is actively running (Blocker 3)
+    if assessment.status == AssessmentStatus.RUNNING:
+        raise HTTPException(
+            status_code=409,
+            detail="Cannot reschedule an assessment while it is running. Cancel it first.",
+        )
+
+    # Delete only scanner-generated findings; preserve manually created ones (Blocker 2)
+    await db.execute(
+        _delete(Finding).where(
+            Finding.assessment_id == assessment_id,
+            Finding.discovered_by != "manual",
+        )
+    )
 
     # Delete existing scan jobs for this assessment
     await db.execute(_delete(ScanJob).where(ScanJob.assessment_id == assessment_id))

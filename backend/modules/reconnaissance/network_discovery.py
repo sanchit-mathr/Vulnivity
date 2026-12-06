@@ -35,6 +35,7 @@ async def discover_network_services(
     target_url: str,
     ports: str | None = None,
     timeout: int = 120,
+    assessment_id: str | None = None,
 ) -> tuple[list[NetworkService], str | None]:
     """
     Run Nmap against the resolved host in target_url.
@@ -52,6 +53,8 @@ async def discover_network_services(
     config: dict = {}
     if ports:
         config["ports"] = ports
+    if assessment_id:
+        config["assessment_id"] = assessment_id
 
     result = await adapter.execute(hostname, config=config, timeout=timeout + 10)
 

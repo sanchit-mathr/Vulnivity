@@ -25,6 +25,6 @@ async def health_check(db: AsyncSession = Depends(get_db)) -> HealthResponse:
 
     return HealthResponse(
         status="ok" if db_status == "ok" else "degraded",
-        version="0.2.0",
+        version="0.4.0",
         database=db_status,
     )

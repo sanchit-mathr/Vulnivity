@@ -29,7 +29,7 @@ def configure_logging(log_level: str, logs_dir: Path, max_bytes: int, backup_cou
     console_handler.setFormatter(formatter)
 
     # Rotating file handler
-    log_file = logs_dir / "Vulnivity.log"
+    log_file = logs_dir / "vulnivity.log"
     file_handler = logging.handlers.RotatingFileHandler(
         filename=log_file,
         maxBytes=max_bytes,

@@ -34,6 +34,7 @@ async def discover_subdomains(
     scope_manager: ScopeManager,
     rate_limit: int = 10,
     timeout: int = 120,
+    assessment_id: str | None = None,
 ) -> tuple[list[SubdomainCandidate], str | None]:
     """
     Discover subdomains for the domain in target_url.
@@ -53,9 +54,13 @@ async def discover_subdomains(
         logger.info("Subfinder not available: %s", avail.error)
         return [], f"Subfinder not installed — subdomain discovery skipped. {avail.platform_notes or ''}"
 
+    config: dict = {"rate_limit": rate_limit, "timeout": timeout}
+    if assessment_id:
+        config["assessment_id"] = assessment_id
+
     result = await adapter.execute(
         domain,
-        config={"rate_limit": rate_limit, "timeout": timeout},
+        config=config,
         timeout=timeout + 10,
     )
 

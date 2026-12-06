@@ -17,6 +17,8 @@ import SeverityBadge from '../components/common/SeverityBadge'
 import StatusBadge from '../components/common/StatusBadge'
 import LoadingSpinner from '../components/common/LoadingSpinner'
 import EmptyState from '../components/common/EmptyState'
+import SeverityChart from '../components/charts/SeverityChart'
+import AssessmentStatusChart from '../components/charts/AssessmentStatusChart'
 
 function StatCard({
   label,
@@ -113,22 +115,21 @@ export default function Dashboard() {
         <StatCard label="Failed" value={stats?.failed ?? 0} icon={XCircle} color="bg-red-700" />
       </div>
 
-      {/* Severity stats */}
-      {severityStats && (
-        <div className="card">
-          <h2 className="text-sm font-semibold text-gray-300 mb-3">Findings by Severity</h2>
-          <div className="flex flex-wrap gap-4">
-            {(['critical', 'high', 'medium', 'low', 'informational'] as const).map((sev) => (
-              <div key={sev} className="flex items-center gap-2">
-                <SeverityBadge severity={sev} />
-                <span className="text-lg font-bold text-white">
-                  {severityStats[sev] ?? 0}
-                </span>
-              </div>
-            ))}
+      {/* Charts */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        {severityStats && (
+          <div className="card">
+            <h2 className="text-sm font-semibold text-gray-300 mb-4">Findings by Severity</h2>
+            <SeverityChart stats={severityStats} />
           </div>
-        </div>
-      )}
+        )}
+        {stats && (
+          <div className="card">
+            <h2 className="text-sm font-semibold text-gray-300 mb-4">Assessments by Status</h2>
+            <AssessmentStatusChart stats={stats} />
+          </div>
+        )}
+      </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         {/* Recent assessments */}

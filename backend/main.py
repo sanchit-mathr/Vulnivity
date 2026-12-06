@@ -30,7 +30,7 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         max_bytes=settings.log_max_bytes,
         backup_count=settings.log_backup_count,
     )
-    logger.info("Starting Vulnivity v0.2.0")
+    logger.info("Starting Vulnivity v0.4.0")
     await init_db()
     logger.info("Database initialized")
 
@@ -57,7 +57,7 @@ def create_app() -> FastAPI:
             "Local-first Web Application Vulnerability Assessment "
             "and Penetration Testing Platform"
         ),
-        version="0.2.0",
+        version="0.4.0",
         docs_url="/api/docs",
         redoc_url="/api/redoc",
         openapi_url="/api/openapi.json",

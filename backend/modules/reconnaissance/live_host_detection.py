@@ -41,7 +41,7 @@ class LiveHostResult:
     probed_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
 
 
-async def probe_host(url: str, timeout: int = 10) -> LiveHostResult:
+async def probe_host(url: str, timeout: int = 10, assessment_id: str | None = None) -> LiveHostResult:
     """
     Probe a single URL for HTTP reachability.
     Returns a LiveHostResult regardless of success.
@@ -50,7 +50,10 @@ async def probe_host(url: str, timeout: int = 10) -> LiveHostResult:
     avail = adapter.check_availability()
 
     if avail.available:
-        result = await adapter.execute(url, config={"timeout": timeout})
+        config: dict = {"timeout": timeout}
+        if assessment_id:
+            config["assessment_id"] = assessment_id
+        result = await adapter.execute(url, config=config)
         if result.success or result.stdout.strip():
             parsed = adapter.parse_output(result)
             normalized = adapter.normalize_findings(parsed)
@@ -92,12 +95,12 @@ async def probe_host(url: str, timeout: int = 10) -> LiveHostResult:
     return LiveHostResult(url=url, reachable=False, error="All probe methods failed", discovery_source="httpx_fallback")
 
 
-async def probe_hosts(urls: list[str], timeout: int = 10, concurrency: int = 5) -> list[LiveHostResult]:
+async def probe_hosts(urls: list[str], timeout: int = 10, concurrency: int = 5, assessment_id: str | None = None) -> list[LiveHostResult]:
     """Probe multiple URLs with bounded concurrency."""
     sem = asyncio.Semaphore(concurrency)
 
     async def _probe(url: str) -> LiveHostResult:
         async with sem:
-            return await probe_host(url, timeout=timeout)
+            return await probe_host(url, timeout=timeout, assessment_id=assessment_id)
 
     return await asyncio.gather(*[_probe(u) for u in urls])

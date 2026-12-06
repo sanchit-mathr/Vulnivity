@@ -53,7 +53,8 @@ export const progressService = {
     onMessage: (snap: ProgressSnapshot) => void,
     onClose?: () => void,
   ): () => void {
-    const wsUrl = `ws://127.0.0.1:8080/api/v1/assessments/${assessment_id}/ws`
+    const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
+    const wsUrl = `${proto}://${window.location.host}/api/v1/assessments/${assessment_id}/ws`
     const ws = new WebSocket(wsUrl)
 
     ws.onmessage = (ev) => {
@@ -65,7 +66,7 @@ export const progressService = {
       }
     }
     ws.onclose = () => onClose?.()
-    ws.onerror = () => ws.close()
+    ws.onerror = () => { ws.close(); onClose?.() }
 
     return () => {
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
