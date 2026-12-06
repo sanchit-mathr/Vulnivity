@@ -52,10 +52,26 @@ export const progressService = {
     assessment_id: string,
     onMessage: (snap: ProgressSnapshot) => void,
     onClose?: () => void,
+    onError?: () => void,
   ): () => void {
     const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
     const wsUrl = `${proto}://${window.location.host}/api/v1/assessments/${assessment_id}/ws`
     const ws = new WebSocket(wsUrl)
+
+    let pollingInterval: ReturnType<typeof setInterval> | null = null
+
+    function startPolling() {
+      if (pollingInterval) return
+      onError?.()
+      pollingInterval = setInterval(async () => {
+        try {
+          const snap = await progressService.get(assessment_id)
+          onMessage(snap)
+        } catch {
+          // keep polling; backend may be temporarily unavailable
+        }
+      }, 5000)
+    }
 
     ws.onmessage = (ev) => {
       try {
@@ -66,11 +82,18 @@ export const progressService = {
       }
     }
     ws.onclose = () => onClose?.()
-    ws.onerror = () => { ws.close(); onClose?.() }
+    ws.onerror = () => {
+      ws.close()
+      startPolling()
+    }
 
     return () => {
       if (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING) {
         ws.close()
+      }
+      if (pollingInterval) {
+        clearInterval(pollingInterval)
+        pollingInterval = null
       }
     }
   },

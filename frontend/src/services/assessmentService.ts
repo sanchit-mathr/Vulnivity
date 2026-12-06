@@ -43,4 +43,12 @@ export const assessmentService = {
   getScanJobs(id: string) {
     return api.get<{ assessment_id: string; jobs: unknown[] }>(`/assessments/${id}/scans`)
   },
+
+  addScope(id: string, entry: { scope_type: string; scope_value: string; is_allowed: boolean; description?: string }) {
+    return api.post<import('../types').ScopeEntry>(`/assessments/${id}/scope`, entry)
+  },
+
+  removeScope(id: string, entryId: string) {
+    return api.delete<{ message: string }>(`/assessments/${id}/scope/${entryId}`)
+  },
 }

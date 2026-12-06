@@ -44,6 +44,7 @@ export default function AssessmentDetails() {
   const [starting, setStarting] = useState(false)
   const [canceling, setCanceling] = useState(false)
   const [showEdit, setShowEdit] = useState(false)
+  const [pollingFallback, setPollingFallback] = useState(false)
   const wsCleanupRef = useRef<(() => void) | null>(null)
 
   // Scope management state
@@ -75,6 +76,7 @@ export default function AssessmentDetails() {
       id,
       (snap) => setProgress(snap),
       () => { loadAssessment(); loadProgress() },
+      () => setPollingFallback(true),
     )
     wsCleanupRef.current = cleanup
   }, [id, loadAssessment, loadProgress])
@@ -133,7 +135,7 @@ export default function AssessmentDetails() {
     setAddingScope(true)
     setScopeMsg(null)
     try {
-      await api.post(`/assessments/${id}/scope`, {
+      await assessmentService.addScope(id, {
         scope_type: scopeType,
         scope_value: scopeValue.trim(),
         is_allowed: scopeAllowed,
@@ -152,7 +154,7 @@ export default function AssessmentDetails() {
     if (!id) return
     setScopeMsg(null)
     try {
-      await api.delete(`/assessments/${id}/scope/${entryId}`)
+      await assessmentService.removeScope(id, entryId)
       setScopeMsg('Scope entry removed.')
       await loadAssessment()
     } catch (err: any) {
@@ -240,6 +242,13 @@ export default function AssessmentDetails() {
       {actionMsg && (
         <div className="p-3 bg-blue-900/20 border border-blue-700 rounded-md text-blue-300 text-sm">
           {actionMsg}
+        </div>
+      )}
+
+      {pollingFallback && (
+        <div className="flex items-center gap-2 p-3 bg-yellow-900/20 border border-yellow-700 rounded-md text-yellow-300 text-sm">
+          <AlertTriangle size={16} />
+          ⚠ Live updates unavailable — polling
         </div>
       )}
 
@@ -407,6 +416,7 @@ export default function AssessmentDetails() {
                   className="ml-auto text-gray-600 hover:text-red-400 transition-colors flex-shrink-0"
                   title="Remove scope entry"
                   onClick={() => removeScope(entry.id)}
+                  disabled={isRunning}
                 >
                   <Trash2 size={13} />
                 </button>
@@ -452,7 +462,7 @@ export default function AssessmentDetails() {
           <button
             type="submit"
             className="btn-secondary flex items-center gap-1 text-sm py-1"
-            disabled={addingScope || !scopeValue.trim()}
+            disabled={addingScope || !scopeValue.trim() || isRunning}
           >
             <Plus size={13} />
             {addingScope ? 'Adding…' : 'Add'}

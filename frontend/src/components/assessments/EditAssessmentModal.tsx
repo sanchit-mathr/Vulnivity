@@ -13,6 +13,7 @@ const SCAN_PROFILES: ScanProfile[] = ['passive', 'standard', 'comprehensive']
 
 export default function EditAssessmentModal({ assessment, onClose, onSaved }: Props) {
   const [name, setName] = useState(assessment.name)
+  const [organization, setOrganization] = useState(assessment.organization)
   const [description, setDescription] = useState(assessment.description ?? '')
   const [scanProfile, setScanProfile] = useState<ScanProfile>(assessment.scan_profile)
   const [saving, setSaving] = useState(false)
@@ -25,6 +26,7 @@ export default function EditAssessmentModal({ assessment, onClose, onSaved }: Pr
     try {
       const updated = await assessmentService.update(assessment.id, {
         name: name.trim(),
+        organization: organization.trim(),
         description: description.trim() || undefined,
         scan_profile: scanProfile,
       })
@@ -56,6 +58,17 @@ export default function EditAssessmentModal({ assessment, onClose, onSaved }: Pr
               className="input w-full"
               value={name}
               onChange={(e) => setName(e.target.value)}
+              required
+              maxLength={255}
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs text-gray-400 mb-1">Organization</label>
+            <input
+              className="input w-full"
+              value={organization}
+              onChange={(e) => setOrganization(e.target.value)}
               required
               maxLength={255}
             />
@@ -95,7 +108,7 @@ export default function EditAssessmentModal({ assessment, onClose, onSaved }: Pr
             <button type="button" className="btn-secondary text-sm" onClick={onClose}>
               Cancel
             </button>
-            <button type="submit" className="btn-primary text-sm" disabled={saving || !name.trim()}>
+            <button type="submit" className="btn-primary text-sm" disabled={saving || !name.trim() || !organization.trim()}>
               {saving ? 'Saving…' : 'Save'}
             </button>
           </div>

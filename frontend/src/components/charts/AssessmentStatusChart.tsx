@@ -17,13 +17,13 @@ interface Props {
 }
 
 export default function AssessmentStatusChart({ stats }: Props) {
-  const total = stats.total || 1 // avoid division by zero
+  const total = stats.total
 
   return (
     <div className="space-y-2">
       {STATUS_CONFIG.map(({ key, label, bar, text }) => {
         const count = stats[key] ?? 0
-        const pct = Math.round((count / total) * 100)
+        const pct = total > 0 ? Math.round((count / total) * 100) : 0
         return (
           <div key={key}>
             <div className="flex justify-between text-xs mb-1">
