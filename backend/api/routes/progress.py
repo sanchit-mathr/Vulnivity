@@ -75,7 +75,10 @@ async def _build_progress(assessment_id: str, db: AsyncSession) -> dict:
     elapsed_seconds = None
     if assessment.started_at:
         end = assessment.completed_at or datetime.now(timezone.utc)
-        elapsed_seconds = round((end - assessment.started_at).total_seconds(), 1)
+        start = assessment.started_at
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=timezone.utc)
+        elapsed_seconds = round((end - start).total_seconds(), 1)
 
     # Find orchestrator job id to check live asyncio task status
     orchestrator_job_id = next(

@@ -660,10 +660,121 @@ class AssessmentOrchestrator:
         scope_snapshot: list[dict],
         events: EventManager,
     ) -> None:
-        """Phase 6: ZAP and Nuclei scanning. (Phase 4 continuation — ZAP/Nuclei adapters)"""
-        raise PhaseSkipped(
-            "ZAP/Nuclei scanner integration not yet implemented (Phase 4 continuation)"
+        """Phase 6: ZAP passive scan and Nuclei template scan."""
+        import asyncio
+
+        from backend.integrations.zap_adapter import ZapAdapter
+        from backend.integrations.nuclei_adapter import NucleiAdapter
+        from backend.core.finding_normalizer import NormalizedFinding, persist_findings_batch
+
+        target = assessment.target_url
+        all_findings: list[NormalizedFinding] = []
+
+        # --- ZAP ---
+        zap = ZapAdapter()
+        zap_avail = zap.check_availability()
+        if not zap_avail.available:
+            raise PhaseSkipped(f"ZAP not installed — phase skipped ({zap_avail.error})")
+
+        await events.log("zap_start", f"Starting ZAP passive scan against {target}")
+        try:
+            await asyncio.to_thread(zap.start_daemon)
+            raw_alerts = await asyncio.to_thread(zap.run_passive_scan, target)
+        except Exception as exc:
+            await events.log(
+                "zap_error",
+                f"ZAP scan failed: {exc}",
+                EventSeverity.WARNING,
+            )
+            raw_alerts = []
+
+        _risk_to_severity = {
+            "High": "high",
+            "Medium": "medium",
+            "Low": "low",
+            "Informational": "informational",
+        }
+        for alert in raw_alerts:
+            severity_str = _risk_to_severity.get(alert.get("risk", ""), "informational")
+            cwe_raw = alert.get("cwe_id", "")
+            cwe_ids = [f"CWE-{cwe_raw}"] if cwe_raw and str(cwe_raw).isdigit() else []
+            all_findings.append(NormalizedFinding(
+                rule_id=f"zap.{alert.get('alert_name', 'unknown').lower().replace(' ', '_')}",
+                title=alert.get("alert_name", "ZAP Finding"),
+                description=alert.get("description", ""),
+                severity=severity_str,
+                confidence=alert.get("confidence", "low").lower(),
+                evidence=alert.get("evidence", ""),
+                remediation=alert.get("solution", ""),
+                affected_url=alert.get("url", target),
+                cwe_ids=cwe_ids,
+                discovered_by="zap",
+                vulnerability_type="Web Application",
+                scanner_raw=alert,
+            ))
+
+        await events.log(
+            "zap_complete",
+            f"ZAP passive scan complete: {len(raw_alerts)} alerts",
         )
+
+        # --- Nuclei ---
+        nuclei = NucleiAdapter()
+        nuclei_avail = nuclei.check_availability()
+        if nuclei_avail.available:
+            await events.log("nuclei_start", f"Starting Nuclei scan against {target}")
+            try:
+                nuclei_findings = await nuclei.scan(target)
+            except Exception as exc:
+                await events.log(
+                    "nuclei_error",
+                    f"Nuclei scan failed: {exc}",
+                    EventSeverity.WARNING,
+                )
+                nuclei_findings = []
+
+            for nf in nuclei_findings:
+                classification = nf.get("classification") or {}
+                cwe_ids = [str(c) for c in (classification.get("cwe-id") or [])]
+                cve_ids = [str(c) for c in (classification.get("cve-id") or [])]
+                all_findings.append(NormalizedFinding(
+                    rule_id=f"nuclei.{nf.get('template_id', 'unknown')}",
+                    title=nf.get("template_name") or nf.get("template_id", "Nuclei Finding"),
+                    description=f"Nuclei template match: {nf.get('template_id', '')}",
+                    severity=nf.get("severity", "informational"),
+                    confidence="medium",
+                    evidence=nf.get("evidence", ""),
+                    remediation="Review the matched template and remediate accordingly.",
+                    affected_url=nf.get("matched_url", target),
+                    cwe_ids=cwe_ids,
+                    cve_ids=cve_ids,
+                    discovered_by="nuclei",
+                    vulnerability_type="Template Match",
+                    scanner_raw=nf,
+                ))
+
+            await events.log(
+                "nuclei_complete",
+                f"Nuclei scan complete: {len(nuclei_findings)} findings",
+            )
+        else:
+            await events.log(
+                "nuclei_skip",
+                f"Nuclei not available, skipping: {nuclei_avail.error}",
+                EventSeverity.WARNING,
+            )
+
+        saved = await persist_findings_batch(db, self._assessment_id, all_findings)
+        await events.log(
+            "phase6_complete",
+            f"Vulnerability assessment complete: {len(all_findings)} findings, {saved} persisted",
+        )
+        job.configuration_snapshot = {
+            "zap_alerts": len(raw_alerts),
+            "nuclei_findings": len(all_findings) - len(raw_alerts),
+            "findings_persisted": saved,
+        }
+        await db.flush()
 
     async def _phase_result_normalization(
         self,

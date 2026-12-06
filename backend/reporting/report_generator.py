@@ -25,6 +25,17 @@ from backend.reporting.report_validator import ValidationError, validate_report
 logger = logging.getLogger("Vulnivity.reporting.report_generator")
 
 
+def validate_report_data(report_data: "ReportData", report_type: str) -> None:  # type: ignore[name-defined]
+    """
+    Validate report data before PDF generation.
+    Raises ValidationError if critical data is missing.
+    """
+    if not report_data.assessment:
+        raise ValidationError("No assessment data available for report")
+    if report_type == "full_technical" and not report_data.findings:
+        pass  # Zero findings is valid
+
+
 async def _next_report_version(db: AsyncSession, assessment_id: str, report_type: str) -> int:
     """Return the next version number for this assessment+type combination."""
     result = await db.execute(
@@ -109,6 +120,9 @@ async def generate_report(
             organization_override=organization_override,
             classification=classification,
         )
+
+        # Validate report data before generation
+        validate_report_data(report_data, report_type_enum.value)
 
         # Determine output path
         reports_dir = settings.reports_dir / assessment.assessment_code
