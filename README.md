@@ -2,163 +2,590 @@
 
 ### Local-First Web Application Vulnerability Assessment and Penetration Testing Platform
 
-**Project type:** Local web-based security assessment platform  
-**Primary language:** Python  
-**Backend:** FastAPI  
-**Frontend:** React + TypeScript + Vite  
-**Database:** SQLite  
-**PDF generation:** ReportLab (Phase 6)  
-**Execution model:** Local background assessment jobs  
-**Deployment target:** Localhost  
-**AI dependency:** None  
+Vulnivity is a locally hosted platform for organizing and performing
+structured security assessments of web applications you are authorized
+to test. It brings target scoping, reconnaissance, security checks,
+finding review, evidence management, and reporting into one assessment
+workflow.
 
----
+The project is being developed as a practical security-engineering tool,
+with an emphasis on transparent execution, scope control, and keeping
+assessment data local.
 
-## What is Vulnivity?
+<p align="center"><strong>Local-first · Scope-aware · No AI/LLM dependency</strong></p>
 
-Vulnivity is a locally hosted VAPT platform for security testers and QA engineers performing structured, repeatable security assessments of authorized web applications.
+------------------------------------------------------------------------
 
-It provides a centralized interface for:
+## Table of Contents
 
-- Creating and managing security assessments
-- Defining authorized targets and testing scope
-- Performing reconnaissance and technology detection
-- Running automated security checks
-- Reviewing and validating findings
-- Recording manual testing observations
-- Collecting and managing evidence
-- Assessing vulnerability severity and business impact
-- Generating professional VAPT reports as PDF files
+-   [Overview](#overview)
+-   [Assessment Workflow](#assessment-workflow)
+-   [Features](#features)
+-   [Scan Profiles](#scan-profiles)
+-   [Technology Stack](#technology-stack)
+-   [External Tools](#external-tools)
+-   [Architecture](#architecture)
+-   [Installation](#installation)
+-   [Running Vulnivity](#running-vulnivity)
+-   [Running Checks](#running-checks)
+-   [Project Structure](#project-structure)
+-   [Security and Responsible Use](#security-and-responsible-use)
+-   [Current Status](#current-status)
+-   [Limitations](#limitations)
+-   [Documentation](#documentation)
 
-**No AI, no cloud, no LLM.** All detection logic is deterministic. Reports are generated from actual assessment data.
+------------------------------------------------------------------------
 
----
+## Overview
 
-## Quick Start (Windows)
+Vulnivity aims to reduce the friction of running repeatable web
+application assessments. Instead of managing disconnected tools,
+terminal output, notes, and report templates separately, an assessment
+can be organized and reviewed through a single local interface.
 
-```powershell
-# 1. Run the setup script from the project root
-.\scripts\setup_windows.ps1
+The platform is designed to help a tester:
 
-# 2. Start the backend
-.\.venv\Scripts\python.exe scripts\run_local.py --reload
+-   Create and manage assessment records.
+-   Define authorized targets and testing boundaries.
+-   Collect reconnaissance and attack-surface information.
+-   Run supported security checks and track tool availability.
+-   Review detections and record manual validation.
+-   Associate evidence and analyst observations with findings.
+-   Track finding severity and remediation status.
+-   Produce assessment reports from stored assessment data.
 
-# 3. Start the frontend (new terminal)
-cd frontend
-npm run dev
+**Vulnivity does not use an AI model or require a hosted LLM.**
+Detection and assessment workflows are based on application logic and
+supported security tools. A scanner result should be treated as an item
+for review, not automatic proof that a vulnerability is exploitable.
 
-# 4. Open http://127.0.0.1:5173
-```
+------------------------------------------------------------------------
 
-## Quick Start (Linux)
+## Assessment Workflow
 
-```bash
-bash scripts/setup_linux.sh
-.venv/bin/python scripts/run_local.py --reload &
-cd frontend && npm run dev
-```
+The intended assessment lifecycle is:
 
----
+1.  **Create an assessment**\
+    Record the engagement and its target.
 
-## Project Status
+2.  **Define scope**\
+    Specify authorized domains, URL patterns, and exclusions. Scope
+    controls are intended to prevent testing outside the declared
+    assessment boundary.
 
-| Phase | Description | Status |
-|-------|-------------|--------|
-| 1 | Foundation: API, database, frontend shell | ✅ Complete |
-| 2 | Scope management, background jobs, orchestrator | ✅ Complete |
-| 3 | Reconnaissance and endpoint mapping | ✅ Complete |
-| 4 | Configuration and vulnerability assessment | ✅ Complete |
-| 5 | CVE intelligence and finding validation | ✅ Complete |
-| 6 | PDF report generation | ✅ Complete |
-| 7 | Testing, hardening, and documentation | ✅ Complete |
+3.  **Choose a scan profile**\
+    Select the level of activity appropriate for the authorized target.
 
----
+4.  **Review the configuration**\
+    Check the target, scope, and selected profile before execution.
+
+5.  **Run the assessment**\
+    The backend manages assessment execution as a background job.
+
+6.  **Monitor execution**\
+    Review assessment progress and execution events through the
+    application.
+
+7.  **Review reconnaissance output**\
+    Examine discovered hosts, services, technologies, URLs, endpoints,
+    parameters, and other collected surface information where supported
+    by the configured modules.
+
+8.  **Review findings**\
+    Inspect detections, severity, confidence, and validation state.
+    These are separate concepts and should not be treated as
+    interchangeable.
+
+9.  **Document and validate**\
+    Add analyst notes, attach evidence, record reproduction details, and
+    update remediation status.
+
+10. **Generate a report**\
+    Prepare an executive or technical view of the assessment, including
+    findings and testing limitations.
+
+------------------------------------------------------------------------
+
+## Features
+
+The following describes the intended feature set. Availability of
+individual checks depends on the current implementation, configuration,
+and installed external tools.
+
+### Assessment Management
+
+-   Create and manage assessment records.
+-   Configure targets and assessment settings.
+-   Track assessment execution states.
+-   Review assessment details and associated results.
+-   Preserve assessment configuration for later review.
+
+### Scope Management
+
+-   Define authorized target domains and URL patterns.
+-   Configure excluded paths.
+-   Keep discovered but out-of-scope resources separate from resources
+    eligible for testing.
+-   Apply scope checks as part of the assessment workflow.
+
+### Reconnaissance and Attack-Surface Mapping
+
+The reconnaissance workflow is designed to collect and organize
+information such as:
+
+-   Target normalization and DNS records.
+-   Subdomain and host discovery from configured sources.
+-   HTTP/HTTPS availability and redirect information.
+-   TLS certificate metadata.
+-   Technology indicators from HTTP responses and page content.
+-   URLs and endpoints discovered from links, forms, `robots.txt`,
+    `sitemap.xml`, JavaScript references, and supported API
+    specifications.
+-   Query parameters and form input metadata.
+
+The depth of discovery depends on the selected profile and the modules
+available in the local environment.
+
+### Vulnerability Assessment
+
+-   Run supported security checks through individual integrations.
+-   Keep scanner execution and availability information visible.
+-   Normalize supported results into a common finding format.
+-   Allow findings to be reviewed and validated by an analyst.
+-   Keep scanner output distinct from manual observations.
+
+Automated checks cannot reliably identify every business-logic,
+authorization, or application-specific security issue. Manual testing
+remains necessary.
+
+### Finding Management
+
+Finding records are intended to distinguish:
+
+-   **Severity:** the assessed impact level.
+-   **Confidence:** how strongly the available evidence supports the
+    detection.
+-   **Validation status:** whether the analyst has confirmed or rejected
+    the issue.
+-   **Remediation status:** the current state of the fix.
+
+Possible validation states include Potential, Confirmed, False Positive,
+and Not Reproducible. Remediation workflows may include Open, In
+Progress, Fixed, Verified, Reopened, and Accepted Risk, depending on the
+current application implementation.
+
+### Evidence and Analyst Notes
+
+-   Associate evidence with relevant assessment findings.
+-   Preserve scanner output and analyst observations as distinct
+    sources.
+-   Record reproduction context and remediation notes.
+-   Apply sensitive-data redaction where implemented.
+
+Do not store real credentials, session tokens, or unnecessary personal
+data in assessment evidence.
+
+### Reporting
+
+Vulnivity includes a PDF reporting workflow intended to support:
+
+-   Executive-level assessment summaries.
+-   Technical findings and supporting context.
+-   Scope and assessment information.
+-   Severity and remediation information.
+-   Evidence and testing limitations.
+
+**Report export should be verified end to end on the current checkout.**
+A report record being created does not, by itself, prove that the
+generated PDF can be downloaded and opened successfully.
+
+------------------------------------------------------------------------
+
+## Scan Profiles
+
+Vulnivity uses profiles to represent different levels of assessment
+activity.
+
+  -----------------------------------------------------------------------
+  Profile                             Intended use
+  ----------------------------------- -----------------------------------
+  **Passive**                         Lower-impact information gathering
+                                      and observation.
+
+  **Standard**                        Controlled reconnaissance and
+                                      selected safe security checks.
+
+  **Comprehensive**                   Broader authorized discovery and
+                                      additional checks, subject to
+                                      configured limits.
+  -----------------------------------------------------------------------
+
+The actual checks performed depend on the modules enabled in the current
+build and the external tools available on the machine. A selected
+profile should not be interpreted as proof that every possible check
+ran. Review the assessment output and tool status.
+
+------------------------------------------------------------------------
 
 ## Technology Stack
 
-| Component | Technology |
-|-----------|-----------|
-| Frontend | React + TypeScript + Vite |
-| Styling | Tailwind CSS |
-| Icons | Lucide |
-| Backend | Python 3.12 + FastAPI |
-| Validation | Pydantic v2 |
-| ORM | SQLAlchemy async |
-| Database | SQLite (aiosqlite) |
-| PDF | ReportLab |
-| Testing | Pytest + pytest-asyncio |
+  Layer            Technology
+  ---------------- -------------------------
+  Backend          Python 3.12, FastAPI
+  API validation   Pydantic
+  ORM              SQLAlchemy
+  Database         SQLite
+  Frontend         React, TypeScript, Vite
+  Styling          Tailwind CSS
+  Icons            Lucide
+  PDF reporting    ReportLab
+  Testing          Pytest, pytest-asyncio
 
----
+Vulnivity is designed to run locally. Assessment execution is handled by
+the backend, while the frontend provides the interface for configuring
+and reviewing assessments.
 
-## External Security Tools
+------------------------------------------------------------------------
 
-Vulnivity integrates with these tools when installed. Missing tools are reported clearly — they do not silently fail.
+## External Tools
 
-| Tool | Purpose | Platform |
-|------|---------|----------|
-| OWASP ZAP | Web application security scanning | Windows/Linux (requires Java) |
-| Nuclei | Template-based vulnerability detection | Windows/Linux/macOS |
-| Nmap | Network and service discovery | Windows/Linux/macOS |
-| Subfinder | Subdomain discovery | Windows/Linux/macOS |
-| httpx | HTTP probing and technology detection | Windows/Linux/macOS |
-| Katana | Web crawling and endpoint discovery | Windows/Linux/macOS |
-| testssl.sh | TLS configuration assessment | Linux/WSL2 |
+Vulnivity's setup and documentation identify the following tools as
+optional integrations or supporting utilities. They must be installed
+and configured separately where required.
 
-Check tool availability:
-```powershell
-.\.venv\Scripts\python.exe scripts\check_tools.py
+  ------------------------------------------------------------------------------------------------------------
+  Tool                                                         Intended purpose        Notes
+  ------------------------------------------------------------ ----------------------- -----------------------
+  [OWASP ZAP](https://www.zaproxy.org/)                        Web application         Requires a compatible
+                                                               security testing        Java runtime.
+
+  [Nuclei](https://github.com/projectdiscovery/nuclei)         Template-based security Install the binary and
+                                                               checks                  maintain templates
+                                                                                       responsibly.
+
+  [Nmap](https://nmap.org/)                                    Network and service     Use only within the
+                                                               discovery               authorized scope.
+
+  [Subfinder](https://github.com/projectdiscovery/subfinder)   Passive subdomain       Results require scope
+                                                               discovery               review.
+
+  [httpx](https://github.com/projectdiscovery/httpx)           HTTP probing            Use only against
+                                                                                       authorized targets.
+
+  [Katana](https://github.com/projectdiscovery/katana)         Web crawling and        Crawling must remain
+                                                               endpoint discovery      within the approved
+                                                                                       scope.
+
+  [testssl.sh](https://testssl.sh/)                            TLS configuration       The documented setup
+                                                               assessment              uses WSL2 on Windows.
+  ------------------------------------------------------------------------------------------------------------
+
+The presence of an integration in this list does not mean the
+corresponding binary is installed on your machine or that every
+integration is operational in every environment. Check tool availability
+and the assessment execution record before interpreting results.
+
+------------------------------------------------------------------------
+
+## Architecture
+
+At a high level, the application is organized into the following parts:
+
+-   **Frontend:** React and TypeScript application served through Vite.
+-   **Backend:** FastAPI application responsible for API operations and
+    assessment execution.
+-   **Persistence:** SQLite database accessed through SQLAlchemy.
+-   **Assessment execution:** local backend jobs coordinate configured
+    assessment stages.
+-   **Tool integrations:** external security utilities are invoked
+    through the backend where the relevant integration is available.
+-   **Reporting:** assessment data is used to build PDF reports.
+
+Conceptually, the assessment data is organized around:
+
+``` text
+Assessment
+ ├── Scope
+ ├── Assets
+ │    ├── Services
+ │    └── Endpoints
+ │         └── Parameters
+ ├── Findings
+ │    └── Evidence
+ └── Execution Events
 ```
 
----
+The intended execution flow is:
 
-## Safety Model
+``` text
+Assessment Configuration
+        |
+        v
+Scope Validation
+        |
+        v
+Background Job
+        |
+        v
+Reconnaissance
+        |
+        v
+Configured Security Checks
+        |
+        v
+Finding Review and Normalization
+        |
+        v
+Evidence and Analyst Notes
+        |
+        v
+Report Generation
+```
 
-- Binds to `127.0.0.1` by default
-- Authorization must be confirmed before any scan starts
-- Every target is validated against assessment scope before tool execution
-- All subprocess calls use argument arrays — no `shell=True`
-- Destructive testing, DoS, and brute force are permanently disabled
-- Default profile is Passive (read-only HTTP observation)
+------------------------------------------------------------------------
 
-See [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md) for full details.
+## Installation
 
----
+### Prerequisites
 
-## Running Tests
+-   Git 2.x
+-   Python 3.12 or later
+-   Node.js 18 or later
+-   npm 9 or later
 
-```powershell
-# All backend tests
+### 1. Clone the repository
+
+``` bash
+git clone https://github.com/sanchit-mathr/Vulnivity.git
+cd Vulnivity
+```
+
+### 2. Run the setup script
+
+**Windows PowerShell:**
+
+``` powershell
+.\scripts\setup_windows.ps1
+```
+
+**Linux:**
+
+``` bash
+bash scripts/setup_linux.sh
+```
+
+The setup scripts create the Python virtual environment, install backend
+and frontend dependencies, initialize the local database, and create a
+`.env` file from `.env.example` if one does not already exist.
+
+### 3. Configure the environment
+
+Review `.env` and adjust settings for your environment. Do not commit
+secrets or real target credentials.
+
+The repository's `.env.example` is the source of truth for the available
+configuration keys.
+
+------------------------------------------------------------------------
+
+## Running Vulnivity
+
+Open two terminal windows from the project root.
+
+### Terminal 1: Backend
+
+**Windows:**
+
+``` powershell
+.\.venv\Scripts\python.exe scripts\run_local.py --port 8080 --reload
+```
+
+**Linux:**
+
+``` bash
+.venv/bin/python scripts/run_local.py --reload
+```
+
+The backend binds to the configured local host. The documented default
+is `127.0.0.1`. The API documentation is available at:
+
+``` text
+http://127.0.0.1:8080/api/docs
+```
+
+If you use a different backend port, use that port in the URL.
+
+### Terminal 2: Frontend
+
+``` bash
+cd frontend
+npm run dev
+```
+
+Open the frontend in your browser:
+
+``` text
+http://127.0.0.1:5173
+```
+
+------------------------------------------------------------------------
+
+## Running Checks
+
+Run these commands from the project root unless noted otherwise.
+
+### Backend tests
+
+``` powershell
 .\.venv\Scripts\python.exe -m pytest backend/tests/ -v
-
-# Frontend type-check
-cd frontend && npx tsc --noEmit
-
-# Frontend production build
-cd frontend && npm run build
 ```
 
----
+On Linux:
+
+``` bash
+.venv/bin/python -m pytest backend/tests/ -v
+```
+
+### Frontend type-check
+
+``` bash
+cd frontend
+npx tsc --noEmit
+```
+
+### Frontend production build
+
+``` bash
+cd frontend
+npm run build
+```
+
+These commands describe how to run the checks; they are not a claim that
+all tests currently pass. Record the actual pass, fail, and skipped
+results when reporting project health.
+
+------------------------------------------------------------------------
+
+## Project Structure
+
+The repository is organized approximately as follows:
+
+``` text
+Vulnivity/
+├── backend/             # FastAPI backend and assessment logic
+├── config/              # Application configuration
+├── docs/                # Installation, architecture, API and security docs
+├── frontend/            # React + TypeScript + Vite frontend
+├── scripts/             # Setup, startup and utility scripts
+├── .env.example         # Example environment configuration
+├── alembic.ini          # Database migration configuration
+├── pyproject.toml       # Python project and tooling configuration
+├── requirements.txt     # Python dependencies
+└── README.md
+```
+
+------------------------------------------------------------------------
+
+## Security and Responsible Use
+
+**Only use Vulnivity against systems for which you have explicit
+authorization.**
+
+Before starting an assessment:
+
+1.  Obtain permission from the system owner.
+2.  Confirm the exact domains, hosts, paths, and test accounts that are
+    in scope.
+3.  Configure exclusions and respect the agreed testing window.
+4.  Review the selected scan profile and the behavior of the tools it
+    enables.
+5.  Stop testing if the activity causes unexpected impact or reaches an
+    out-of-scope system.
+
+Vulnivity is intended for authorized penetration testing, applications
+you own, and controlled training environments such as OWASP Juice Shop
+or DVWA.
+
+Scope controls are a technical safeguard. They are not a substitute for
+written authorization or for reviewing the behavior of each integrated
+tool.
+
+------------------------------------------------------------------------
+
+## Current Status
+
+Vulnivity is an actively developed project. The repository contains the
+core application, local setup scripts, assessment workflow components,
+external-tool integration points, and PDF reporting functionality.
+
+The project should not be described as production-ready or as having
+complete, verified coverage of web application vulnerabilities.
+Individual features and integrations need to be tested in the target
+environment.
+
+Before describing a feature as complete, verify all of the following:
+
+-   The relevant backend operation executes successfully.
+-   The frontend displays the real result and its execution state.
+-   Missing tools and failed checks are reported accurately.
+-   Evidence and findings persist after restarting the application.
+-   Report generation and file download work end to end.
+-   Automated tests cover the behavior and pass on a clean setup.
+
+A feature that exists in code but has not passed end-to-end verification
+should be treated as implemented but not yet verified.
+
+------------------------------------------------------------------------
+
+## Limitations
+
+-   Automated scanning cannot prove that an application is secure.
+-   Business-logic flaws and many authorization issues require manual
+    testing.
+-   A detected technology or version match is not, by itself, proof of
+    an exploitable vulnerability.
+-   Scanner output can contain false positives and requires analyst
+    review.
+-   Results depend on target accessibility, configuration, installed
+    tools, and scan limits.
+-   Authentication-dependent checks require authorized test accounts and
+    appropriate configuration.
+-   The tool is not a replacement for a qualified penetration tester or
+    a comprehensive security program.
+-   Vulnivity is not currently presented as a certified or
+    compliance-assurance product.
+
+------------------------------------------------------------------------
 
 ## Documentation
 
-| Document | Description |
-|----------|-------------|
-| [docs/INSTALLATION.md](docs/INSTALLATION.md) | Full installation guide |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | System architecture |
-| [docs/SECURITY_MODEL.md](docs/SECURITY_MODEL.md) | Security controls and safety model |
-| [docs/API.md](docs/API.md) | REST API reference |
-| [docs/IMPLEMENTATION_PLAN.md](docs/IMPLEMENTATION_PLAN.md) | Phase-by-phase build plan |
+Additional project documentation is available in the repository:
 
----
+  --------------------------------------------------------------------------
+  Document                               Description
+  -------------------------------------- -----------------------------------
+  [Installation                          Setup and local execution
+  Guide](docs/INSTALLATION.md)          instructions
 
-## Important Limitations
+  [Architecture](docs/ARCHITECTURE.md)  Application architecture
 
-- Vulnivity cannot guarantee that an application is secure because a scan found no issues.
-- OWASP Top 10 categories require manual review for business-logic, authorization, and
-  multi-account vulnerabilities — automated scanners cannot cover all categories.
-- CVE version matches are leads for investigation, not confirmed vulnerabilities.
-- The application is not certified or compliant with any security standard.
+  [Security                             Security controls and safety
+  Model](docs/SECURITY_MODEL.md)        considerations
 
----
+  [API Reference](docs/API.md)          Backend API documentation
 
-*Use only on systems you are explicitly authorized to test.*
+  [Implementation                       Development plan and implementation
+  Plan](docs/IMPLEMENTATION_PLAN.md)    phases
+  --------------------------------------------------------------------------
+
+------------------------------------------------------------------------
+
+## License
+
+This project is distributed under the license included in the
+[`LICENSE`](LICENSE) file.
+
+------------------------------------------------------------------------
+
+**Vulnivity is intended for authorized security testing, learning, and
+security-engineering development.**
