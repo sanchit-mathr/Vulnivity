@@ -120,8 +120,8 @@ class AssessmentOrchestrator:
             logger.error("Orchestrator: assessment %s not found", self._assessment_id)
             return
 
-        events = EventManager(db, self._assessment_id)
-        await events.log("orchestrator_start", f"Assessment '{assessment.name}' started")
+        events = EventManager(db, self._assessment_id, self._orchestrator_job_id)
+        await events.log("orchestrator_start", "Assessment started")
 
         # Mark assessment started_at
         if assessment.started_at is None:
@@ -180,14 +180,16 @@ class AssessmentOrchestrator:
             db.add(job)
             await db.flush()
 
+            events = EventManager(db, self._assessment_id, job.id)
+            await _update_job(db, job, JobStatus.RUNNING)
             await events.log(
                 f"phase_start_{idx + 1}",
                 f"[{idx + 1}/{len(phase_runners)}] Starting: {_PHASES[idx]}",
             )
 
             fatal = False
+            await db.commit()
             try:
-                await _update_job(db, job, JobStatus.RUNNING)
                 await asyncio.wait_for(
                     runner(db, job, assessment, scope_snapshot, events),
                     timeout=settings.max_scan_duration_seconds,
@@ -218,8 +220,8 @@ class AssessmentOrchestrator:
                 all_ok = False
                 # Non-fatal — continue to next phase
             except ScopeValidationError as exc:
-                await _update_job(db, job, JobStatus.FAILED, str(exc))
-                await events.log("scope_validation_failed", f"Scope validation failed: {exc}", EventSeverity.ERROR)
+                await _update_job(db, job, JobStatus.FAILED, "Scope validation failed")
+                await events.log("scope_validation_failed", "Scope validation failed", EventSeverity.ERROR)
                 all_ok = False
                 fatal = True  # stop after commit
             except PhaseSkipped as exc:
@@ -231,10 +233,10 @@ class AssessmentOrchestrator:
                 )
                 # Non-fatal — continue
             except Exception as exc:
-                await _update_job(db, job, JobStatus.FAILED, str(exc))
+                await _update_job(db, job, JobStatus.FAILED, "Unexpected phase error")
                 await events.log(
                     f"phase_failed_{idx + 1}",
-                    f"Phase '{_PHASES[idx]}' failed: {exc}",
+                    f"Phase '{_PHASES[idx]}' failed. Review server diagnostics.",
                     EventSeverity.ERROR,
                 )
                 logger.warning("Phase '%s' failed: %s", _PHASES[idx], exc, exc_info=True)
@@ -244,13 +246,14 @@ class AssessmentOrchestrator:
             # Commit after every phase so the polling endpoint sees live progress
             await db.commit()
 
+            events = EventManager(db, self._assessment_id, self._orchestrator_job_id)
             if fatal:
                 break
 
         # --- Completion ---
-        # Even with partial failures the assessment reaches 'completed' state.
-        # Individual phase failures are recorded in job records for the UI.
-        final_status = AssessmentStatus.COMPLETED
+        # The existing schema has no partial-success state. Retain per-phase
+        # details and never represent a timeout or failure as a clean run.
+        final_status = AssessmentStatus.COMPLETED if all_ok else AssessmentStatus.FAILED
         completed_at = datetime.now(timezone.utc)
         await repo.update(
             self._assessment_id,
@@ -265,7 +268,9 @@ class AssessmentOrchestrator:
             )
             oj = oj_result.scalar_one_or_none()
             if oj:
-                oj.status = JobStatus.COMPLETED
+                oj.status = JobStatus.COMPLETED if all_ok else JobStatus.FAILED
+                if not all_ok:
+                    oj.error_message = "One or more phases failed or timed out. Review the activity log."
                 oj.completed_at = completed_at
                 if oj.started_at:
                     started = oj.started_at
@@ -275,12 +280,11 @@ class AssessmentOrchestrator:
                 await db.flush()
 
         await events.log(
-            "orchestrator_complete",
-            f"Assessment '{assessment.name}' completed"
-            + ("" if all_ok else " with warnings — some phases failed or were skipped"),
-            EventSeverity.INFO if all_ok else EventSeverity.WARNING,
+            "orchestrator_complete" if all_ok else "orchestrator_failed",
+            "Assessment completed" if all_ok else "Assessment failed. Review individual phase results.",
+            EventSeverity.INFO if all_ok else EventSeverity.ERROR,
         )
-        logger.info("Assessment %s completed (all_ok=%s)", self._assessment_id, all_ok)
+        logger.info("Assessment %s ended with status %s", self._assessment_id, final_status)
 
     async def _is_canceled(self, db: AsyncSession) -> bool:
         """Re-check the database status to detect UI-triggered cancellation."""

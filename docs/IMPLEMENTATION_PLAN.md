@@ -1,14 +1,36 @@
 # Vulnivity Implementation Plan
 
+## Local verification on dev2
+
+The development phases below differ from the numbered steps in the scan orchestrator.
+Historical test totals refer to individual milestones. The current local suite covers
+267 backend tests and five frontend tests. Run the backend suite with
+`python -m pytest backend/tests -q` from the project root and run `npm test`
+and `npm run build` from `frontend`.
+
+| Phase | Evidence and limits |
+| --- | --- |
+| 1 | Assessment lifecycle and API tests pass. Dashboard and routes compile. |
+| 2 | Scope, authorization, rate limiter and job tests pass. DNS fixtures isolate scope decisions. |
+| 3 | Adapter and mapping code exists. No live reconnaissance performed in this review. |
+| 4 | Configuration checks and adapter wiring exist. No live scanner verification performed. |
+| 5 | Manual creation, edits, retest state, notes and file management have API coverage. CVE candidates require manual review. |
+| 6 | Both PDF types pass generation, download, regeneration and original version checks. |
+| 7 | Local suite includes evidence path containment, file lifecycle and validation checks. |
+
+The API tests use a test database and override login. Frontend API tests mock fetch.
+Draft, evidence and PDF persistence were verified in a browser after a local restart. Live execution remains unverified.
+Remote evidence capture is disabled because user-entered URLs were fetched without scope checks.
+
 ---
 
-## Phase 1: Foundation — COMPLETED ✅
+## Phase 1: Foundation — Implemented
 Backend, database models, FastAPI routes, React scaffold, dashboard, assessment CRUD.
 21/21 tests.
 
 ---
 
-## Phase 2: Scope and Assessment Management — COMPLETED ✅
+## Phase 2: Scope and Assessment Management — Implemented
 ScopeManager, TargetValidator, background JobManager, Orchestrator with 8-phase sequencing,
 per-phase commits, progress polling, WebSocket stream, job cancellation, stale job recovery,
 rate limiting middleware, token-bucket scan limiter.
@@ -16,7 +38,7 @@ rate limiting middleware, token-bucket scan limiter.
 
 ---
 
-## Phase 3: Reconnaissance and Mapping — COMPLETED ✅
+## Phase 3: Reconnaissance and Mapping — Implemented
 
 | Component | Status |
 |-----------|--------|
@@ -38,7 +60,7 @@ rate limiting middleware, token-bucket scan limiter.
 
 ---
 
-## Phase 4: Configuration and Vulnerability Assessment — COMPLETED ✅
+## Phase 4: Configuration and Vulnerability Assessment — Implemented
 
 | Component | Status |
 |-----------|--------|
@@ -53,24 +75,22 @@ rate limiting middleware, token-bucket scan limiter.
 | Live-tested: 5 real findings from ginandjuice.shop in 26 seconds | ✅ |
 | 118/118 tests | ✅ |
 
-**Phase 4 continuation pending:** ZAP and Nuclei adapter integration.
+ZAP and Nuclei adapters are referenced by the orchestrator. Runtime behavior is unverified.
 
 ---
 
-## Phase 5: CVE Intelligence and Manual Validation — NEXT
+## Phase 5: CVE Intelligence and Manual Validation — Partial
 
-Tasks:
-- [ ] NVD CVE client (cached, offline-capable with local JSON store)
-- [ ] CISA KEV integration
-- [ ] Version matching engine (component version → CVE affected ranges)
-- [ ] Manual finding creation UI
-- [ ] Evidence file upload and management
-- [ ] Finding detail page (full view, edit all fields)
-- [ ] Retest workflow
+- [x] NVD client and local compressed JSON cache
+- [x] CISA KEV client
+- [ ] Verified affected-version range matching. Current matches are low-confidence leads.
+- [x] Manual finding creation and editing of fields supported by the update API
+- [x] Evidence note and file upload, list, download and delete
+- [x] Retest status updates
 
 ---
 
-## Phase 6: Reporting — COMPLETED ✅
+## Phase 6: Reporting — Implemented
 
 | Component | Status |
 |-----------|--------|
@@ -83,7 +103,7 @@ Tasks:
 
 ---
 
-## Phase 7: Testing and Hardening — COMPLETED ✅
+## Phase 7: Testing and Hardening — Implemented
 
 | Component | Status |
 |-----------|--------|

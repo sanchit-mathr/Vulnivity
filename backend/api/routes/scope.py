@@ -4,7 +4,7 @@ Every scan must pass scope validation before any tool executes.
 """
 
 import logging
-from datetime import datetime
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
@@ -12,9 +12,11 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.scope_manager import ScopeManager
+from backend.core.event_manager import EventManager
 from backend.core.target_validator import TargetValidator
 from backend.database.database import get_db
-from backend.database.models import ScopeEntry, ScopeType
+from backend.database.models import ScopeEntry, AssessmentStatus
+from backend.api.schemas.assessment_schemas import ScopeEntryCreate as ScopeEntryCreateRequest
 from backend.database.repositories import AssessmentRepository
 
 logger = logging.getLogger("Vulnivity.api.scope")
@@ -23,11 +25,27 @@ router = APIRouter(tags=["Scope"])
 _validator = TargetValidator()
 
 
-class ScopeEntryCreateRequest(BaseModel):
-    scope_type: ScopeType
-    scope_value: str
-    is_allowed: bool = True
-    description: str | None = None
+async def _editable(db: AsyncSession, assessment_id: str):
+    assessment = await AssessmentRepository(db).get_by_id(assessment_id)
+    if assessment is None:
+        raise HTTPException(404, "Assessment not found")
+    if assessment.status != AssessmentStatus.PENDING:
+        raise HTTPException(409, "Scope is locked after execution begins")
+    return assessment
+
+
+def _review_change(assessment, removed_id=None, replacement=None):
+    entries = [e for e in assessment.scope_entries if e.id != removed_id]
+    if replacement:
+        if any((e.scope_type, e.scope_value, e.is_allowed) ==
+               (replacement.scope_type, replacement.scope_value, replacement.is_allowed)
+               for e in entries):
+            raise HTTPException(409, "Scope entry already exists")
+        entries.append(replacement)
+    if not ScopeManager.from_assessment(entries).is_in_scope(assessment.target_url):
+        raise HTTPException(422, "Scope must include the primary target")
+    assessment.authorization_confirmed = False
+    assessment.updated_at = datetime.now(timezone.utc)
 
 
 class ScopeEntryResponse(BaseModel):
@@ -80,9 +98,8 @@ async def add_scope_entry(
     payload: ScopeEntryCreateRequest,
     db: AsyncSession = Depends(get_db),
 ) -> ScopeEntryResponse:
-    repo = AssessmentRepository(db)
-    if not await repo.get_by_id(assessment_id):
-        raise HTTPException(status_code=404, detail="Assessment not found")
+    assessment = await _editable(db, assessment_id)
+    _review_change(assessment, replacement=payload)
     entry = ScopeEntry(
         assessment_id=assessment_id,
         scope_type=payload.scope_type,
@@ -93,7 +110,8 @@ async def add_scope_entry(
     db.add(entry)
     await db.flush()
     await db.refresh(entry)
-    logger.info("Scope entry added to %s: %s %s", assessment_id, payload.scope_type, payload.scope_value)
+    await EventManager(db, assessment_id).log("scope_added", "Scope entry added. Review authorization.")
+    logger.info("Scope entry added to %s: %s", assessment_id, payload.scope_type)
     return ScopeEntryResponse.model_validate(entry)
 
 
@@ -113,12 +131,14 @@ async def update_scope_entry(
     entry = result.scalar_one_or_none()
     if entry is None:
         raise HTTPException(status_code=404, detail="Scope entry not found")
+    _review_change(await _editable(db, assessment_id), scope_id, payload)
     entry.scope_type = payload.scope_type
     entry.scope_value = payload.scope_value.strip()
     entry.is_allowed = payload.is_allowed
     entry.description = payload.description
     await db.flush()
     await db.refresh(entry)
+    await EventManager(db, assessment_id).log("scope_updated", "Scope entry changed. Review authorization.")
     return ScopeEntryResponse.model_validate(entry)
 
 
@@ -137,8 +157,9 @@ async def delete_scope_entry(
     entry = result.scalar_one_or_none()
     if entry is None:
         raise HTTPException(status_code=404, detail="Scope entry not found")
+    _review_change(await _editable(db, assessment_id), scope_id)
     await db.delete(entry)
-    await db.flush()
+    await EventManager(db, assessment_id).log("scope_removed", "Scope entry removed. Review authorization.")
 
 
 @router.post(
@@ -174,8 +195,8 @@ async def validate_scope(
         val.errors.append("No scope entries defined. Add at least one allowed domain or host.")
 
     logger.info(
-        "Scope validation: assessment=%s url=%s valid=%s in_scope=%s",
-        assessment_id, payload.url, val.valid, in_scope,
+        "Scope validation: assessment=%s valid=%s in_scope=%s",
+        assessment_id, val.valid, in_scope,
     )
     return ScopeValidationResponse(
         url=payload.url,

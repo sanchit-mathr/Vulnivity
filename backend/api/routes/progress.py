@@ -10,22 +10,26 @@ import json
 import logging
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, Depends, HTTPException, WebSocket, WebSocketDisconnect
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
+from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.core.auth import require_auth
+from backend.core.event_manager import public_message
 from backend.core.job_manager import get_job_manager
 from backend.database.database import get_db, AsyncSessionLocal
 from backend.database.models import (
     ActivityLog,
+    Assessment,
+    EventSeverity,
     AssessmentStatus,
     JobStatus,
     ScanJob,
 )
-from backend.database.repositories import AssessmentRepository
 
 logger = logging.getLogger("Vulnivity.api.progress")
 router = APIRouter(tags=["Progress"])
+stream_router = APIRouter()
 
 _PHASE_LABELS = [
     "Scope Validation",
@@ -41,22 +45,21 @@ _PHASE_LABELS = [
 
 
 async def _build_progress(assessment_id: str, db: AsyncSession) -> dict:
-    repo = AssessmentRepository(db)
-    assessment = await repo.get_by_id(assessment_id)
+    assessment = await db.get(Assessment, assessment_id)
     if assessment is None:
         return {"error": "Assessment not found"}
 
     jobs_result = await db.execute(
         select(ScanJob)
         .where(ScanJob.assessment_id == assessment_id)
-        .order_by(ScanJob.created_at)
+        .order_by(ScanJob.created_at, ScanJob.id)
     )
     jobs = list(jobs_result.scalars().all())
 
     logs_result = await db.execute(
         select(ActivityLog)
         .where(ActivityLog.assessment_id == assessment_id)
-        .order_by(ActivityLog.timestamp.desc())
+        .order_by(ActivityLog.timestamp.desc(), ActivityLog.id.desc())
         .limit(20)
     )
     recent_logs = list(reversed(logs_result.scalars().all()))
@@ -68,7 +71,7 @@ async def _build_progress(assessment_id: str, db: AsyncSession) -> dict:
     running   = sum(1 for j in jobs if j.status == JobStatus.RUNNING)
 
     current_phase = next(
-        (j.module_name.replace("_", " ").title() for j in jobs if j.status == JobStatus.RUNNING),
+        (j.module_name.replace("_", " ").title() for j in jobs if j.status == JobStatus.RUNNING and j.module_name != "orchestrator"),
         None,
     )
 
@@ -78,6 +81,8 @@ async def _build_progress(assessment_id: str, db: AsyncSession) -> dict:
         start = assessment.started_at
         if start.tzinfo is None:
             start = start.replace(tzinfo=timezone.utc)
+        if end.tzinfo is None:
+            end = end.replace(tzinfo=timezone.utc)
         elapsed_seconds = round((end - start).total_seconds(), 1)
 
     # Find orchestrator job id to check live asyncio task status
@@ -89,8 +94,9 @@ async def _build_progress(assessment_id: str, db: AsyncSession) -> dict:
     return {
         "assessment_id": assessment_id,
         "assessment_code": assessment.assessment_code,
+        "updated_at": assessment.updated_at.isoformat(),
         "name": assessment.name,
-        "target_url": assessment.target_url,
+        "target_url": public_message(assessment.target_url),
         "status": assessment.status,
         "scan_profile": assessment.scan_profile,
         "current_phase": current_phase,
@@ -110,18 +116,24 @@ async def _build_progress(assessment_id: str, db: AsyncSession) -> dict:
             {
                 "id": j.id,
                 "module": j.module_name,
+                "tool": j.tool_name,
+                "exit_code": j.exit_code,
                 "status": j.status,
                 "started_at": j.started_at.isoformat() if j.started_at else None,
                 "completed_at": j.completed_at.isoformat() if j.completed_at else None,
                 "duration_seconds": j.duration_seconds,
-                "error": j.error_message,
+                "error": public_message(j.error_message) if j.error_message else None,
             }
             for j in jobs
         ],
+        "last_activity_at": recent_logs[-1].timestamp.isoformat() if recent_logs else None,
         "recent_logs": [
             {
+                "id": log.id,
+                "assessment_id": log.assessment_id,
+                "job_id": log.job_id,
                 "event_type": log.event_type,
-                "message": log.message,
+                "message": public_message(log.message),
                 "severity": log.severity,
                 "timestamp": log.timestamp.isoformat(),
             }
@@ -137,44 +149,105 @@ async def get_progress(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Polling endpoint — returns a full progress snapshot. Poll every 2–5 s while running."""
-    repo = AssessmentRepository(db)
-    if not await repo.get_by_id(assessment_id):
+    if not await db.get(Assessment, assessment_id):
         raise HTTPException(status_code=404, detail="Assessment not found")
     return await _build_progress(assessment_id, db)
 
 
-@router.websocket("/assessments/{assessment_id}/ws")
+@stream_router.websocket("/assessments/{assessment_id}/ws")
 async def progress_websocket(assessment_id: str, websocket: WebSocket) -> None:
     """
     WebSocket stream — pushes progress JSON every 2 s while running.
     Closes automatically when the assessment reaches a terminal state.
     """
     await websocket.accept()
-    logger.info("WebSocket connected for assessment %s", assessment_id)
-
+    # Browser sockets cannot send an Authorization header. Authenticate
+    # the first frame before reading any records and reject expired sessions.
     try:
+        token = await asyncio.wait_for(websocket.receive_text(), timeout=5)
         while True:
+            await require_auth(token)
             async with AsyncSessionLocal() as db:
                 snapshot = await _build_progress(assessment_id, db)
 
+            if "error" in snapshot:
+                await websocket.close(code=4404)
+                return
             await websocket.send_text(json.dumps(snapshot, default=str))
 
             terminal = {
                 AssessmentStatus.COMPLETED,
                 AssessmentStatus.FAILED,
                 AssessmentStatus.CANCELED,
+                AssessmentStatus.ARCHIVED,
             }
+            if websocket.query_params.get("watch") != "1":
+                terminal.add(AssessmentStatus.PENDING)
             if snapshot.get("status") in terminal:
                 await websocket.close()
                 return
 
             await asyncio.sleep(2)
 
+    except (HTTPException, asyncio.TimeoutError, KeyError):
+        await websocket.close(code=4401)
     except WebSocketDisconnect:
         logger.info("WebSocket disconnected for assessment %s", assessment_id)
     except Exception as exc:
         logger.error("WebSocket error for %s: %s", assessment_id, exc)
         try:
             await websocket.close(code=1011)
-        except Exception:
-            pass
+        except (RuntimeError, WebSocketDisconnect):
+            logger.debug("Activity socket already closed")
+
+
+@router.get("/assessments/{assessment_id}/activity")
+async def activity_history(
+    assessment_id: str,
+    db: AsyncSession = Depends(get_db),
+    severity: EventSeverity | None = None,
+    event_type: str | None = Query(None, min_length=1, max_length=100),
+    phase: str | None = Query(None, min_length=1, max_length=100),
+    tool: str | None = Query(None, min_length=1, max_length=100),
+    before: str | None = Query(None, min_length=1, max_length=36),
+    since: datetime | None = None,
+    until: datetime | None = None,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(20, ge=1, le=100),
+) -> dict:
+    if await db.get(Assessment, assessment_id) is None:
+        raise HTTPException(404, "Assessment not found")
+    query = select(ActivityLog, ScanJob.module_name, ScanJob.tool_name).outerjoin(
+        ScanJob, (ScanJob.id == ActivityLog.job_id) & (ScanJob.assessment_id == assessment_id)
+    ).where(ActivityLog.assessment_id == assessment_id)
+    for column, value in ((ActivityLog.severity, severity), (ActivityLog.event_type, event_type),
+                          (ScanJob.module_name, phase), (ScanJob.tool_name, tool)):
+        if value is not None:
+            query = query.where(column == value)
+    def utc(value: datetime) -> datetime:
+        return value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+
+    if since and until and utc(since) > utc(until):
+        raise HTTPException(422, "Start time must precede end time")
+    if since:
+        query = query.where(ActivityLog.timestamp >= utc(since))
+    if until:
+        query = query.where(ActivityLog.timestamp <= utc(until))
+    if before:
+        anchor = await db.get(ActivityLog, before)
+        if skip or anchor is None or anchor.assessment_id != assessment_id:
+            raise HTTPException(422, "Invalid activity cursor")
+        query = query.where(tuple_(ActivityLog.timestamp, ActivityLog.id) < (anchor.timestamp, anchor.id))
+    rows = (await db.execute(query.order_by(
+        ActivityLog.timestamp.desc(), ActivityLog.id.desc()
+    ).offset(skip).limit(limit + 1))).all()
+    return {
+        "has_more": len(rows) > limit,
+        "items": [
+            {"id": log.id, "assessment_id": log.assessment_id, "job_id": log.job_id,
+             "details": log.details, "event_type": log.event_type, "timestamp": log.timestamp,
+             "severity": log.severity, "message": public_message(log.message),
+             "phase": module, "tool": tool_name}
+            for log, module, tool_name in rows[:limit]
+        ],
+    }

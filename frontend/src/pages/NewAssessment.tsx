@@ -1,24 +1,25 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { AlertTriangle, Plus, Trash2 } from 'lucide-react'
+import { api } from '../services/api'
 import { assessmentService } from '../services/assessmentService'
-import type { AssessmentCreate, Environment, ScanProfile, ScopeEntryCreate } from '../types'
+import type { AssessmentCreate, ScanProfile, ScopeEntryCreate } from '../types'
 
 const SCAN_PROFILES: { value: ScanProfile; label: string; description: string }[] = [
   {
     value: 'passive',
     label: 'Passive',
-    description: 'Low-impact observation: HTTP inspection, headers, TLS, cookies. No active probing.',
+    description: 'Intended for low impact. Passive-only behavior is unverified.',
   },
   {
     value: 'standard',
     label: 'Standard',
-    description: 'Controlled automated checks with active scan rules. Sends test requests to the target.',
+    description: 'Intended for moderate activity. Assume active requests are possible.',
   },
   {
     value: 'comprehensive',
     label: 'Comprehensive',
-    description: 'Expanded assessment. Requires explicit authorization for all active techniques.',
+    description: 'Intended for higher activity. Requires explicit approval for active testing.',
   },
 ]
 
@@ -31,7 +32,7 @@ export default function NewAssessment() {
     name: '',
     organization: '',
     target_url: '',
-    environment: 'staging',
+    environment: 'other',
     description: '',
     scan_profile: 'passive',
     authorization_confirmed: false,
@@ -40,28 +41,43 @@ export default function NewAssessment() {
   })
 
   const [newScope, setNewScope] = useState<ScopeEntryCreate>({
-    scope_type: 'domain',
+    scope_type: 'hostname',
     scope_value: '',
     is_allowed: true,
     description: '',
   })
 
+  const profileChosen = useRef(false)
+  const inFlight = useRef(false)
+  useEffect(() => {
+    let active = true
+    api.get<Record<string, { value: string }>>('/settings').then(settings => {
+      const profile = SCAN_PROFILES.find(p => p.value === settings.default_scan_profile?.value)
+      if (active && profile && !profileChosen.current)
+        setForm(prev => ({ ...prev, scan_profile: profile.value, authorization_confirmed: false }))
+    }).catch(() => { if (active) setError('Could not load the default profile. Review the selection.') })
+    return () => { active = false }
+  }, [])
+
   function set<K extends keyof AssessmentCreate>(key: K, value: AssessmentCreate[K]) {
-    setForm((prev) => ({ ...prev, [key]: value }))
+    if (key === 'scan_profile') profileChosen.current = true
+    setForm(prev => ({ ...prev, authorization_confirmed: false, [key]: value }))
   }
 
   function addScope() {
     if (!newScope.scope_value.trim()) return
     setForm((prev) => ({
       ...prev,
-      scope_entries: [...(prev.scope_entries ?? []), { ...newScope }],
+      authorization_confirmed: false,
+      scope_entries: [...(prev.scope_entries ?? []), { ...newScope, is_allowed: newScope.scope_type !== 'exclusion', scope_value: newScope.scope_value.trim() }],
     }))
-    setNewScope({ scope_type: 'domain', scope_value: '', is_allowed: true, description: '' })
+    setNewScope({ scope_type: 'hostname', scope_value: '', is_allowed: true, description: '' })
   }
 
   function removeScope(index: number) {
     setForm((prev) => ({
       ...prev,
+      authorization_confirmed: false,
       scope_entries: (prev.scope_entries ?? []).filter((_, i) => i !== index),
     }))
   }
@@ -76,13 +92,17 @@ export default function NewAssessment() {
     if (!form.target_url.startsWith('http://') && !form.target_url.startsWith('https://'))
       return setError('Target URL must start with http:// or https://')
 
+    if (newScope.scope_value.trim()) return setError('Add or clear the unfinished scope entry.')
+    if (inFlight.current) return
+    inFlight.current = true
     setSubmitting(true)
     try {
       const created = await assessmentService.create(form)
       navigate(`/assessments/${created.id}`)
-    } catch (err: any) {
-      setError(err?.detail ?? err?.message ?? 'Failed to create assessment.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to create assessment.')
     } finally {
+      inFlight.current = false
       setSubmitting(false)
     }
   }
@@ -98,7 +118,7 @@ export default function NewAssessment() {
         {/* Basic info */}
         <section className="card space-y-4">
           <h2 className="text-sm font-semibold text-gray-300 uppercase tracking-wide">
-            Target Information
+            1. Target information
           </h2>
 
           <div>
@@ -132,20 +152,6 @@ export default function NewAssessment() {
           </div>
 
           <div>
-            <label className="label">Environment</label>
-            <select
-              className="input"
-              value={form.environment}
-              onChange={(e) => set('environment', e.target.value as Environment)}
-            >
-              <option value="development">Development</option>
-              <option value="staging">Staging</option>
-              <option value="production">Production</option>
-              <option value="other">Other</option>
-            </select>
-          </div>
-
-          <div>
             <label className="label">Description</label>
             <textarea
               className="input resize-none"
@@ -157,58 +163,19 @@ export default function NewAssessment() {
           </div>
         </section>
 
-        {/* Scan profile */}
-        <section className="card space-y-3">
-          <h2 className="text-sm font-semibold text-gray-300 uppercase tracking-wide">
-            Scan Profile
-          </h2>
-          {SCAN_PROFILES.map((profile) => (
-            <label
-              key={profile.value}
-              className={`flex items-start gap-3 p-3 rounded-md border cursor-pointer transition-colors ${
-                form.scan_profile === profile.value
-                  ? 'border-accent bg-accent/5'
-                  : 'border-surface-600 hover:border-surface-500'
-              }`}
-            >
-              <input
-                type="radio"
-                name="scan_profile"
-                value={profile.value}
-                checked={form.scan_profile === profile.value}
-                onChange={() => set('scan_profile', profile.value)}
-                className="mt-0.5 accent-blue-500"
-              />
-              <div>
-                <p className="text-sm font-medium text-gray-200">{profile.label}</p>
-                <p className="text-xs text-gray-500 mt-0.5">{profile.description}</p>
-              </div>
-            </label>
-          ))}
-          {form.scan_profile !== 'passive' && (
-            <div className="flex items-start gap-2 p-3 bg-yellow-900/20 border border-yellow-700 rounded-md text-yellow-300 text-xs">
-              <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" />
-              <span>
-                This profile sends active test requests to the target. Only use it on systems you
-                are explicitly authorized to test.
-              </span>
-            </div>
-          )}
-        </section>
-
         {/* Scope */}
         <section className="card space-y-3">
           <h2 className="text-sm font-semibold text-gray-300 uppercase tracking-wide">
-            Authorized Scope
+            2. Authorized scope
           </h2>
           <p className="text-xs text-gray-500">
-            Define what hosts and paths the scanner is allowed to test. Hosts outside this scope
-            will be rejected before any tool executes.
+            The primary host is included exactly. Domain entries include all subdomains.
+            Path prefixes apply across included hosts. Exclude a hostname or a path beginning with /.
           </p>
 
           {/* Add scope entry */}
           <div className="flex gap-2">
-            <select
+            <select aria-label="Scope type"
               className="input w-36 flex-shrink-0"
               value={newScope.scope_type}
               onChange={(e) => setNewScope((s) => ({ ...s, scope_type: e.target.value }))}
@@ -227,7 +194,7 @@ export default function NewAssessment() {
               onChange={(e) => setNewScope((s) => ({ ...s, scope_value: e.target.value }))}
               onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), addScope())}
             />
-            <button type="button" onClick={addScope} className="btn-secondary flex-shrink-0">
+            <button type="button" aria-label="Add scope entry" onClick={addScope} className="btn-secondary flex-shrink-0">
               <Plus size={16} />
             </button>
           </div>
@@ -263,6 +230,56 @@ export default function NewAssessment() {
           )}
         </section>
 
+        {/* Scan profile */}
+        <section className="card space-y-3">
+          <h2 className="text-sm font-semibold text-gray-300 uppercase tracking-wide">
+            3. Assessment profile
+          </h2>
+          {SCAN_PROFILES.map((profile) => (
+            <label
+              key={profile.value}
+              className={`flex items-start gap-3 p-3 rounded-md border cursor-pointer transition-colors ${
+                form.scan_profile === profile.value
+                  ? 'border-accent bg-accent/5'
+                  : 'border-surface-600 hover:border-surface-500'
+              }`}
+            >
+              <input
+                type="radio"
+                name="scan_profile"
+                value={profile.value}
+                checked={form.scan_profile === profile.value}
+                onChange={() => set('scan_profile', profile.value)}
+                className="mt-0.5 accent-blue-500"
+              />
+              <div>
+                <p className="text-sm font-medium text-gray-200">{profile.label}</p>
+                <p className="text-xs text-gray-500 mt-0.5">{profile.description}</p>
+              </div>
+            </label>
+          ))}
+          {form.scan_profile !== 'passive' && (
+            <div className="flex items-start gap-2 p-3 bg-yellow-900/20 border border-yellow-700 rounded-md text-yellow-300 text-xs">
+              <AlertTriangle size={14} className="flex-shrink-0 mt-0.5" />
+              <span>
+                This profile sends active test requests to the target. Only use it on systems you
+                are explicitly authorized to test.
+              </span>
+            </div>
+          )}
+        </section>
+
+        <section className="card space-y-2 text-sm break-words">
+          <h2 className="font-semibold text-gray-200">4. Review before saving</h2>
+          <p>{form.name || 'Untitled assessment'} · {form.scan_profile}</p>
+          <p>Primary target · {form.target_url || 'Enter a URL'}</p>
+          {form.scope_entries?.map((item, i) => (
+            <p key={i} className={item.is_allowed ? 'text-green-300' : 'text-red-300'}>
+              {item.is_allowed ? 'Include' : 'Exclude'} · {item.scope_type} · {item.scope_value}
+            </p>
+          ))}
+          <p className="text-yellow-300">Profile limits are unverified. Saving does not start any activity.</p>
+        </section>
         {/* Authorization */}
         <section className="card">
           <div className="flex items-start gap-3 p-3 bg-surface-700 rounded-md border border-surface-500">

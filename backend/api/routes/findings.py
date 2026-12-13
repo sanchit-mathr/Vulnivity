@@ -14,6 +14,7 @@ from backend.api.schemas import (
     MessageResponse,
     SeverityStats,
 )
+from backend.core.event_manager import EventManager
 from backend.database.database import get_db
 from backend.database.models import Severity, ValidationStatus
 from backend.database.repositories import FindingRepository
@@ -58,6 +59,7 @@ async def create_finding(
     data = payload.model_dump()
     data["finding_code"] = finding_code
     finding = await repo.create(data)
+    await EventManager(db, finding.assessment_id).log("finding_created", f"Created {finding_code}")
     logger.info("Finding created: %s for assessment %s", finding_code, payload.assessment_id)
     return FindingResponse.model_validate(finding)
 
@@ -92,11 +94,14 @@ async def update_finding(
 ) -> FindingResponse:
     repo = FindingRepository(db)
     update_data = payload.model_dump(exclude_none=True)
+    if "cvss_score" in payload.model_fields_set:
+        update_data["cvss_score"] = payload.cvss_score
     if not update_data:
         raise HTTPException(status_code=400, detail="No fields to update")
     finding = await repo.update(finding_id, update_data)
     if finding is None:
         raise HTTPException(status_code=404, detail="Finding not found")
+    await EventManager(db, finding.assessment_id).log("finding_updated", f"Updated {finding.finding_code}")
     return FindingResponse.model_validate(finding)
 
 
@@ -120,6 +125,9 @@ async def validate_finding(
     finding = await repo.update(finding_id, update_data)
     if finding is None:
         raise HTTPException(status_code=404, detail="Finding not found")
+    await EventManager(db, finding.assessment_id).log(
+        "finding_validated", f"{finding.finding_code} validation changed to {validation_status.value}"
+    )
     logger.info("Finding %s validated as %s", finding_id, validation_status)
     return FindingResponse.model_validate(finding)
 

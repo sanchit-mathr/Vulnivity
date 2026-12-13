@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { Save, ArrowLeft, Upload, FileText } from 'lucide-react'
+import { Save, ArrowLeft, FileText } from 'lucide-react'
 import { findingService } from '../services/findingService'
 import type { Finding, ValidationStatus, RemediationStatus, RetestStatus } from '../types'
+import EvidencePanel from '../components/EvidencePanel'
 import SeverityBadge from '../components/common/SeverityBadge'
 import LoadingSpinner from '../components/common/LoadingSpinner'
 
@@ -34,6 +35,11 @@ export default function FindingDetail() {
   const [saved, setSaved] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const [details, setDetails] = useState({
+    title: '', description: '', confidence: '', cvss_version: '',
+    owasp_mappings: '', cwe_ids: '', references: '', severity: 'medium' as Finding['severity'],
+  })
+
   // Editable fields
   const [businessImpact, setBusinessImpact] = useState('')
   const [technicalImpact, setTechnicalImpact] = useState('')
@@ -45,16 +51,21 @@ export default function FindingDetail() {
   const [cvssScore, setCvssScore] = useState('')
   const [cvssVector, setCvssVector] = useState('')
 
-  // Evidence
-  const [evidenceText, setEvidenceText] = useState('')
-  const [evidenceDesc, setEvidenceDesc] = useState('')
-  const [evidenceMsg, setEvidenceMsg] = useState<string | null>(null)
-  const [capturing, setCapturing] = useState(false)
-
   useEffect(() => {
     if (!id) return
+    let active = true
+    setLoading(true)
+    setError(null)
+    setFinding(null)
     findingService.get(id).then((f) => {
+      if (!active) return
       setFinding(f as Finding)
+      setDetails({
+        title: f.title, description: f.description ?? '', severity: f.severity,
+        confidence: f.confidence ?? '', cvss_version: f.cvss_version ?? '',
+        owasp_mappings: f.owasp_mappings?.join('\n') ?? '',
+        cwe_ids: f.cwe_ids?.join('\n') ?? '', references: f.references?.join('\n') ?? '',
+      })
       setBusinessImpact(f.business_impact ?? '')
       setTechnicalImpact(f.technical_impact ?? '')
       setRootCause(f.root_cause ?? '')
@@ -64,29 +75,42 @@ export default function FindingDetail() {
       setReviewer(f.reviewer ?? '')
       setCvssScore(f.cvss_score?.toString() ?? '')
       setCvssVector(f.cvss_vector ?? '')
-    }).catch(() => setError('Finding not found')).finally(() => setLoading(false))
+    }).catch(() => { if (active) setError('Finding not found') })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
   }, [id])
 
   async function save() {
     if (!id || !finding) return
+    const score = cvssScore.trim() ? Number(cvssScore) : null
+    if (!details.title.trim()) return setError('A title is required.')
+    if (score !== null && (!Number.isFinite(score) || score < 0 || score > 10))
+      return setError('Enter a CVSS score between 0 and 10.')
+    const lines = (value: string) => value.split('\n').map(line => line.trim()).filter(Boolean)
+    setError(null)
     setSaving(true)
     try {
       const updated = await findingService.update(id, {
-        business_impact: businessImpact || undefined,
-        technical_impact: technicalImpact || undefined,
-        root_cause: rootCause || undefined,
-        reproduction_steps: reproSteps || undefined,
-        remediation_guidance: remediationGuidance || undefined,
-        validation_notes: validationNotes || undefined,
-        reviewer: reviewer || undefined,
-        cvss_score: cvssScore ? parseFloat(cvssScore) : undefined,
-        cvss_vector: cvssVector || undefined,
+        ...details,
+        title: details.title.trim(),
+        references: lines(details.references),
+        owasp_mappings: lines(details.owasp_mappings),
+        cwe_ids: lines(details.cwe_ids),
+        business_impact: businessImpact,
+        technical_impact: technicalImpact,
+        root_cause: rootCause,
+        reproduction_steps: reproSteps,
+        remediation_guidance: remediationGuidance,
+        validation_notes: validationNotes,
+        reviewer: reviewer,
+        cvss_score: score,
+        cvss_vector: cvssVector,
       })
       setFinding(updated as Finding)
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
-    } catch (err: any) {
-      setError(err?.detail ?? 'Save failed')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Save failed')
     } finally {
       setSaving(false)
     }
@@ -102,56 +126,13 @@ export default function FindingDetail() {
         const updated = await findingService.update(id, { [field]: value })
         setFinding(updated as Finding)
       }
-    } catch (err: any) {
-      setError(err?.detail ?? 'Update failed')
-    }
-  }
-
-  async function addEvidenceText() {
-    if (!id || !evidenceText.trim()) return
-    try {
-      const res = await fetch(`/api/v1/findings/${id}/evidence`, {
-        method: 'POST',
-        body: (() => {
-          const fd = new FormData()
-          fd.append('evidence_type', 'manual_note')
-          fd.append('description', evidenceDesc || 'Manual note')
-          fd.append('content', evidenceText)
-          return fd
-        })(),
-      })
-      if (!res.ok) throw new Error(await res.text())
-      setEvidenceText('')
-      setEvidenceDesc('')
-      setEvidenceMsg('Evidence saved')
-      setTimeout(() => setEvidenceMsg(null), 2000)
-    } catch (err: any) {
-      setEvidenceMsg(`Failed: ${err.message}`)
-    }
-  }
-
-  // 4f: Capture evidence — calls the backend to probe the affected URL
-  async function captureEvidence() {
-    if (!id || !finding?.affected_endpoint) return
-    setCapturing(true)
-    setEvidenceMsg(null)
-    try {
-      const res = await fetch(`/api/v1/findings/${id}/capture-evidence`, { method: 'POST' })
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}))
-        throw new Error(data.detail ?? `HTTP ${res.status}`)
-      }
-      setEvidenceMsg('Evidence captured successfully')
-      setTimeout(() => setEvidenceMsg(null), 3000)
-    } catch (err: any) {
-      setEvidenceMsg(`Capture failed: ${err.message}`)
-    } finally {
-      setCapturing(false)
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Update failed')
     }
   }
 
   if (loading) return <div className="flex justify-center py-16"><LoadingSpinner size={32} /></div>
-  if (error || !finding) return (
+  if (!finding) return (
     <div className="card border-red-700 text-red-300">{error ?? 'Not found'}</div>
   )
 
@@ -172,6 +153,7 @@ export default function FindingDetail() {
         </Link>
       </div>
 
+      {error && <p role="alert" className="text-red-300">{error}</p>}
       {/* Status controls */}
       <div className="card">
         <div className="grid grid-cols-3 gap-4">
@@ -216,7 +198,26 @@ export default function FindingDetail() {
         <h2 className="text-sm font-semibold text-gray-300 uppercase tracking-wide">Technical Details</h2>
 
         <div className="grid grid-cols-2 gap-4">
-          <Field label="CVSS Score (v4.0)">
+          <Field label="Title">
+            <input className="input" maxLength={512} value={details.title}
+              onChange={e => setDetails({ ...details, title: e.target.value })} />
+          </Field>
+          <Field label="Severity">
+            <select className="input" value={details.severity}
+              onChange={e => setDetails({ ...details, severity: e.target.value as Finding['severity'] })}>
+              {['critical', 'high', 'medium', 'low', 'informational'].map(value =>
+                <option key={value} value={value}>{value}</option>)}
+            </select>
+          </Field>
+          <Field label="Confidence">
+            <input className="input" maxLength={50} value={details.confidence}
+              onChange={e => setDetails({ ...details, confidence: e.target.value })} />
+          </Field>
+          <Field label="CVSS version">
+            <input className="input" maxLength={10} value={details.cvss_version}
+              onChange={e => setDetails({ ...details, cvss_version: e.target.value })} />
+          </Field>
+          <Field label="CVSS score (0 to 10)">
             <input
               className="input text-sm py-1.5"
               placeholder="e.g. 7.5"
@@ -235,9 +236,8 @@ export default function FindingDetail() {
         </div>
 
         <Field label="Description">
-          <div className="bg-surface-700 rounded p-3 text-sm text-gray-300 leading-relaxed">
-            {finding.description ?? '—'}
-          </div>
+          <textarea className="input" rows={4} value={details.description}
+            onChange={e => setDetails({ ...details, description: e.target.value })} />
         </Field>
 
         <Field label="Technical Impact">
@@ -315,76 +315,31 @@ export default function FindingDetail() {
       </div>
 
       {/* Scanner evidence */}
-      {(finding as any).scanner_raw?.evidence && (
+      {finding.scanner_raw?.evidence != null && (
         <div className="card space-y-2">
           <h2 className="text-sm font-semibold text-gray-300 uppercase tracking-wide flex items-center gap-2">
             <FileText size={14} /> Scanner Evidence
           </h2>
           <pre className="bg-surface-900 rounded p-3 text-xs text-gray-400 overflow-x-auto whitespace-pre-wrap font-mono">
-            {(finding as any).scanner_raw.evidence}
+            {typeof finding.scanner_raw.evidence === 'string'
+              ? finding.scanner_raw.evidence
+              : JSON.stringify(finding.scanner_raw.evidence, null, 2)}
           </pre>
         </div>
       )}
 
-      {/* Add evidence */}
+      <EvidencePanel key={finding.id} findingId={finding.id} />
+
       <div className="card space-y-3">
-        <h2 className="text-sm font-semibold text-gray-300 uppercase tracking-wide">Add Evidence</h2>
-        <Field label="Description">
-          <input
-            className="input text-sm py-1.5"
-            placeholder="e.g. HTTP request/response capture"
-            value={evidenceDesc}
-            onChange={(e) => setEvidenceDesc(e.target.value)}
-          />
-        </Field>
-        <Field label="Evidence Text (HTTP capture, notes, etc.)">
-          <textarea
-            className="input resize-none text-sm font-mono"
-            rows={5}
-            placeholder="Paste HTTP request/response or notes…"
-            value={evidenceText}
-            onChange={(e) => setEvidenceText(e.target.value)}
-          />
-        </Field>
-        <div className="flex gap-2 items-center flex-wrap">
-          <button className="btn-secondary text-sm" onClick={addEvidenceText} disabled={!evidenceText.trim()}>
-            <Upload size={14} className="inline mr-1" /> Save Evidence
-          </button>
-          <button
-            className="btn-secondary text-sm"
-            onClick={captureEvidence}
-            disabled={capturing || !finding.affected_endpoint}
-            title={!finding.affected_endpoint ? 'No affected endpoint set' : 'Probe the affected URL and capture HTTP response'}
-          >
-            {capturing ? 'Capturing…' : '📷 Capture Evidence'}
-          </button>
-          {evidenceMsg && <span className="text-xs text-gray-400">{evidenceMsg}</span>}
-        </div>
+        <h2 className="text-sm font-semibold text-gray-300 uppercase tracking-wide">Mappings and references</h2>
+        {(['owasp_mappings', 'cwe_ids', 'references'] as const).map((key, index) => (
+          <Field key={key} label={['OWASP mappings', 'CWE IDs', 'References'][index] + ' (one per line)'}>
+            <textarea className="input text-sm" rows={3} value={details[key]}
+              onChange={e => setDetails({ ...details, [key]: e.target.value })} />
+          </Field>
+        ))}
       </div>
-
-      {/* Mappings */}
-      {(finding.owasp_mappings?.length || finding.cwe_ids?.length || finding.references?.length) && (
-        <div className="card space-y-2">
-          <h2 className="text-sm font-semibold text-gray-300 uppercase tracking-wide">References</h2>
-          {finding.owasp_mappings && finding.owasp_mappings.length > 0 && (
-            <div className="text-sm"><span className="text-gray-500">OWASP: </span>{finding.owasp_mappings.join(', ')}</div>
-          )}
-          {finding.cwe_ids && finding.cwe_ids.length > 0 && (
-            <div className="text-sm"><span className="text-gray-500">CWE: </span>{finding.cwe_ids.join(', ')}</div>
-          )}
-          {finding.references && finding.references.length > 0 && (
-            <div className="text-sm space-y-0.5">
-              <span className="text-gray-500">References:</span>
-              {finding.references.map((r, i) => (
-                <div key={i}>
-                  <a href={r} target="_blank" rel="noopener noreferrer" className="text-accent hover:underline text-xs font-mono break-all">{r}</a>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
-
+      {error && <p className="text-red-300">{error}</p>}
       {/* Save */}
       <div className="flex gap-3 pb-4">
         <button className="btn-primary flex items-center gap-2 text-sm" onClick={save} disabled={saving}>

@@ -45,7 +45,7 @@ class AssessmentRepository:
         query = (
             select(Assessment)
             .options(selectinload(Assessment.scope_entries))
-            .order_by(Assessment.created_at.desc())
+            .order_by(Assessment.created_at.desc(), Assessment.id.desc())
         )
         if status is not None:
             query = query.where(Assessment.status == status)

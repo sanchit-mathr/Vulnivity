@@ -21,17 +21,16 @@ export default function Settings() {
     api
       .get<Record<string, SettingEntry>>('/settings')
       .then(setSettings)
+      .catch(() => setError("Could not load settings."))
       .finally(() => setLoading(false))
   }, [])
 
   async function saveSetting(key: string, value: string) {
     setSaving(key)
     try {
-      await api.put(`/settings/${key}`, undefined)
-      // The API expects value as a query param or body — use PUT with URLSearchParams approach
-      await fetch(`/api/v1/settings/${key}?value=${encodeURIComponent(value)}`, {
-        method: 'PUT',
-      })
+      setError(null)
+      await api.put('/settings/' + key + '?value=' + encodeURIComponent(value))
+      setSettings(prev => ({ ...prev, [key]: { ...prev[key], value, is_default: false } }))
       setSaved(key)
       setTimeout(() => setSaved(null), 2000)
     } catch {

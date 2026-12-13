@@ -33,12 +33,12 @@ class FindingCreate(BaseModel):
     references: list[str] | None = None
     discovered_by: str | None = None
     cvss_version: str | None = None
-    cvss_score: float | None = None
+    cvss_score: float | None = Field(default=None, ge=0, le=10)
     cvss_vector: str | None = None
 
 
 class FindingUpdate(BaseModel):
-    title: str | None = None
+    title: str | None = Field(default=None, min_length=1, max_length=512)
     description: str | None = None
     severity: Severity | None = None
     confidence: str | None = None
@@ -53,7 +53,7 @@ class FindingUpdate(BaseModel):
     validation_notes: str | None = None
     reviewer: str | None = None
     cvss_version: str | None = None
-    cvss_score: float | None = None
+    cvss_score: float | None = Field(default=None, ge=0, le=10)
     cvss_vector: str | None = None
     owasp_mappings: list[str] | None = None
     cwe_ids: list[str] | None = None

@@ -1,3 +1,4 @@
+import { apiDate } from '../services/api'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Plus, ClipboardList, Search } from 'lucide-react'
@@ -15,14 +16,21 @@ export default function Assessments() {
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
-    assessmentService
-      .list({ limit: 100 })
-      .then((data) => {
-        setAssessments(data.items)
-        setTotal(data.total)
-      })
-      .catch(() => setError('Failed to load assessments.'))
-      .finally(() => setLoading(false))
+    let active = true
+    async function load() {
+      const rows: Assessment[] = []
+      while (active) {
+        const data = await assessmentService.list({ limit: 100, skip: rows.length })
+        if (!active) return
+        rows.push(...data.items)
+        if (!data.items.length || rows.length >= data.total) break
+      }
+      setAssessments(rows)
+      setTotal(rows.length)
+    }
+    load().catch(() => { if (active) setError('Failed to load assessments.') })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
   }, [])
 
   const filtered = assessments.filter(
@@ -110,7 +118,7 @@ export default function Assessments() {
                     <StatusBadge status={a.status} />
                   </td>
                   <td className="px-4 py-3 text-gray-500">
-                    {new Date(a.created_at).toLocaleDateString()}
+                    {apiDate(a.created_at).toLocaleDateString()}
                   </td>
                 </tr>
               ))}

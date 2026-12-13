@@ -129,7 +129,7 @@ def get_evidence_path(relative_path: str) -> Path:
     Raises ValueError if the resolved path is outside the evidence directory.
     """
     resolved = (settings.evidence_dir / relative_path).resolve()
-    if not str(resolved).startswith(str(settings.evidence_dir.resolve())):
+    if not resolved.is_relative_to(settings.evidence_dir.resolve()):
         raise ValueError("Attempted path traversal in evidence path")
     return resolved
 

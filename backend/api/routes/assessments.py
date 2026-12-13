@@ -2,6 +2,12 @@
 
 import logging
 import uuid
+from urllib.parse import urlsplit
+from sqlalchemy import select
+from backend.core.event_manager import EventManager
+from backend.core.scope_manager import ScopeManager
+from backend.core.settings_service import get_effective_settings
+from backend.database.models import Assessment
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -16,7 +22,7 @@ from backend.api.schemas import (
     MessageResponse,
 )
 from backend.database.database import get_db
-from backend.database.models import AssessmentStatus, ScopeEntry
+from backend.database.models import AssessmentStatus, ScopeEntry, ActivityLog
 from backend.database.repositories import AssessmentRepository
 
 logger = logging.getLogger("Vulnivity.api.assessments")
@@ -54,35 +60,29 @@ async def create_assessment(
 ) -> AssessmentResponse:
     repo = AssessmentRepository(db)
 
-    # Build the assessment record
     assessment_data = payload.model_dump(exclude={"scope_entries"})
+    if "scan_profile" not in payload.model_fields_set:
+        defaults = await get_effective_settings(db)
+        assessment_data["scan_profile"] = defaults["default_scan_profile"]
+
+    entries = [entry.model_dump() for entry in payload.scope_entries]
+    host = urlsplit(payload.target_url).hostname
+    if not any(e["is_allowed"] and e["scope_type"] == "hostname" and e["scope_value"] == host
+               for e in entries):
+        entries.insert(0, dict(scope_type="hostname", scope_value=host, is_allowed=True,
+                               description="Primary target (exact host)"))
+    if not ScopeManager(entries).is_in_scope(payload.target_url):
+        raise HTTPException(422, "Primary target is excluded or outside the permitted paths")
+    keys = {(e["scope_type"], e["scope_value"], e["is_allowed"]) for e in entries}
+    if len(keys) != len(entries):
+        raise HTTPException(422, "Duplicate scope entries")
+
     assessment_data["assessment_code"] = _generate_code()
     assessment = await repo.create(assessment_data)
-
-    # Persist scope entries
-    for entry in payload.scope_entries:
-        scope = ScopeEntry(
-            assessment_id=assessment.id,
-            **entry.model_dump(),
-        )
-        db.add(scope)
-
-    # If no scope entries provided, add the target domain automatically
-    if not payload.scope_entries:
-        from urllib.parse import urlparse
-        parsed = urlparse(payload.target_url)
-        hostname = parsed.hostname or ""
-        if hostname:
-            scope = ScopeEntry(
-                assessment_id=assessment.id,
-                scope_type="domain",
-                scope_value=hostname,
-                is_allowed=True,
-                description="Primary target — added automatically from target URL",
-            )
-            db.add(scope)
-
+    db.add_all(ScopeEntry(assessment_id=assessment.id, **entry) for entry in entries)
     await db.flush()
+
+    await EventManager(db, assessment.id).log("assessment_created", "Assessment created")
 
     # Re-fetch with relationships loaded to avoid lazy-loading in async context
     created = await repo.get_by_id(assessment.id)
@@ -122,7 +122,19 @@ async def update_assessment(
     update_data = payload.model_dump(exclude_none=True)
     if not update_data:
         raise HTTPException(status_code=400, detail="No fields to update")
+    current = await repo.get_by_id(assessment_id)
+    if current is None:
+        raise HTTPException(404, "Assessment not found")
+    if current.status != AssessmentStatus.PENDING:
+        raise HTTPException(409, "Only pending assessments can be edited")
+    if update_data.get("authorization_confirmed") and not ScopeManager.from_assessment(
+        current.scope_entries
+    ).is_in_scope(current.target_url):
+        raise HTTPException(422, "Primary target must be within scope")
+    if "scan_profile" in update_data and update_data["scan_profile"] != current.scan_profile:
+        update_data.setdefault("authorization_confirmed", False)
     assessment = await repo.update(assessment_id, update_data)
+    await EventManager(db, assessment_id).log("assessment_updated", "Assessment details updated")
     if assessment is None:
         raise HTTPException(status_code=404, detail="Assessment not found")
     return AssessmentResponse.model_validate(assessment)
@@ -133,49 +145,9 @@ async def reschedule_assessment(
     assessment_id: str,
     db: AsyncSession = Depends(get_db),
 ) -> AssessmentResponse:
-    """Reset a completed or failed assessment so it can be re-scanned from scratch."""
-    from sqlalchemy import delete as _delete
-    from backend.database.models import Finding, ScanJob
-
-    repo = AssessmentRepository(db)
-    assessment = await repo.get_by_id(assessment_id)
-    if assessment is None:
-        raise HTTPException(status_code=404, detail="Assessment not found")
-
-    # Block reschedule while a scan is actively running (Blocker 3)
-    if assessment.status == AssessmentStatus.RUNNING:
-        raise HTTPException(
-            status_code=409,
-            detail="Cannot reschedule an assessment while it is running. Cancel it first.",
-        )
-
-    # Delete only scanner-generated findings; preserve manually created ones (Blocker 2)
-    await db.execute(
-        _delete(Finding).where(
-            Finding.assessment_id == assessment_id,
-            Finding.discovered_by != "manual",
-        )
-    )
-
-    # Delete existing scan jobs for this assessment
-    await db.execute(_delete(ScanJob).where(ScanJob.assessment_id == assessment_id))
-
-    # Reset assessment state
-    updated = await repo.update(
-        assessment_id,
-        {
-            "status": AssessmentStatus.PENDING,
-            "started_at": None,
-            "completed_at": None,
-            "scope_snapshot": None,
-            "configuration_snapshot": None,
-        },
-    )
-    if updated is None:
-        raise HTTPException(status_code=500, detail="Failed to reset assessment state")
-
-    logger.info("Assessment rescheduled: %s", assessment_id)
-    return AssessmentResponse.model_validate(updated)
+    if await AssessmentRepository(db).get_by_id(assessment_id) is None:
+        raise HTTPException(404, "Assessment not found")
+    raise HTTPException(409, "Rescheduling would erase history. Create a new assessment.")
 
 
 @router.delete("/{assessment_id}", response_model=MessageResponse)
@@ -187,11 +159,18 @@ async def delete_assessment(
     assessment = await repo.get_by_id(assessment_id)
     if assessment is None:
         raise HTTPException(status_code=404, detail="Assessment not found")
-    if assessment.status == AssessmentStatus.RUNNING:
-        raise HTTPException(
-            status_code=409,
-            detail="Cannot delete an assessment while it is running. Cancel it first.",
-        )
+    if assessment.status != AssessmentStatus.PENDING:
+        raise HTTPException(409, "Only unused pending assessments may be deleted")
+    has_history = await db.scalar(select(Assessment.id).where(
+        Assessment.id == assessment_id,
+        Assessment.scan_jobs.any() | Assessment.findings.any() | Assessment.reports.any()
+        | Assessment.activity_logs.any(ActivityLog.event_type.notin_([
+            "assessment_created", "assessment_updated", "scope_added", "scope_updated", "scope_removed"
+        ])) | Assessment.assets.any() | Assessment.endpoints.any()
+        | Assessment.technologies.any() | Assessment.coverage_entries.any(),
+    ))
+    if has_history:
+        raise HTTPException(409, "Assessment has history. Deletion would discard records.")
     deleted = await repo.delete(assessment_id)
     if not deleted:
         raise HTTPException(status_code=404, detail="Assessment not found")

@@ -33,6 +33,54 @@ logger = logging.getLogger("Vulnivity.reporting.report_data")
 PLACEHOLDER = "Requires reviewer input"
 
 
+# ---------------------------------------------------------------------------
+# Tool derivation helpers (DEC-012)
+# ---------------------------------------------------------------------------
+
+def _derive_tools_used(scan_jobs: list) -> list[dict]:
+    """
+    Derive the tools_used list from actual ScanJob records (DEC-012).
+    Uses scanner_records stored in configuration_snapshot where available;
+    omit tools without recorded execution.
+    """
+    tools: list[dict] = []
+    seen: set[str] = set()
+
+    for job in scan_jobs:
+        snap = job.configuration_snapshot or {}
+
+        # Use fine-grained scanner records when available (set by orchestrator)
+        if "scanner_records" in snap:
+            for rec in snap["scanner_records"]:
+                scanner_name = rec.get("scanner", "")
+                if scanner_name in seen:
+                    continue
+                seen.add(scanner_name)
+                tools.append({
+                    "name": scanner_name,
+                    "purpose": _scanner_purpose(scanner_name),
+                    "status": rec.get("state", "unknown"),
+                    "result_count": rec.get("result_count", 0),
+                    "duration_seconds": rec.get("duration_seconds"),
+                })
+            continue
+
+    return tools
+
+
+def _scanner_purpose(name: str) -> str:
+    _map = {
+        "zap": "Passive web application scanning",
+        "nuclei": "Template-based vulnerability detection",
+        "testssl": "TLS/SSL configuration assessment",
+        "subfinder": "Subdomain discovery",
+        "httpx": "Live host detection",
+        "katana": "Web crawling and endpoint discovery",
+        "nmap": "Port and service discovery",
+    }
+    return _map.get(name.lower(), name)
+
+
 @dataclass
 class ReportFinding:
     finding_code: str
@@ -210,20 +258,30 @@ async def build_report_data(
                      "confidence": t.confidence, "source": t.detection_source}
                     for t in tech_result.scalars().all()]
 
-    # Scan jobs (phases)
+    # Scan jobs (phases) — query once and reuse
     jobs_result = await db.execute(
         select(ScanJob).where(ScanJob.assessment_id == assessment_id)
         .order_by(ScanJob.created_at)
     )
-    phase_summary = [
-        {
+    scan_jobs = jobs_result.scalars().all()
+
+    phase_summary = []
+    for j in scan_jobs:
+        entry = {
             "module": j.module_name.replace("_", " ").title(),
+            "tool_name": j.tool_name,
             "status": j.status,
             "duration": round(j.duration_seconds or 0, 2),
             "error": j.error_message,
+            "exit_code": j.exit_code,
         }
-        for j in jobs_result.scalars().all()
-    ]
+        # Include scanner execution records if present in configuration_snapshot
+        if j.configuration_snapshot and "scanner_records" in j.configuration_snapshot:
+            entry["scanner_records"] = j.configuration_snapshot["scanner_records"]
+        phase_summary.append(entry)
+
+    # Tools used — derived from actual scan job records (DEC-012)
+    tools_used = _derive_tools_used(scan_jobs)
 
     # Coverage
     cov_result = await db.execute(
@@ -233,20 +291,6 @@ async def build_report_data(
         {"category_id": c.category_id, "category_name": c.category_name,
          "status": c.coverage_status, "standard": c.standard_version}
         for c in cov_result.scalars().all()
-    ]
-
-    # Tools used (from scan jobs)
-    tools_used = []
-    seen_tools: set[str] = set()
-    for j in jobs_result.scalars():
-        pass  # already consumed — rebuild from phase_summary
-    tools_used = [
-        {"name": "Python httpx (fallback)", "purpose": "HTTP probing", "status": "executed"},
-        {"name": "Security header checks", "purpose": "Header analysis", "status": "executed"},
-        {"name": "Cookie checks", "purpose": "Cookie attribute analysis", "status": "executed"},
-        {"name": "CORS checks", "purpose": "CORS policy analysis", "status": "executed"},
-        {"name": "Redirect checks", "purpose": "Redirect analysis", "status": "executed"},
-        {"name": "Information disclosure checks", "purpose": "Sensitive file probing", "status": "executed"},
     ]
 
     # Scope

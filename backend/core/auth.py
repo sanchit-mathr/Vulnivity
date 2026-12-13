@@ -96,7 +96,7 @@ async def require_auth(token: str = Depends(oauth2_scheme)) -> str:
     try:
         payload = jwt.decode(token, settings.secret_key, algorithms=[_ALGORITHM])
         username: str | None = payload.get("sub")
-        if username is None:
+        if username != "admin" or not payload.get("exp"):
             raise credentials_exception
         return username
     except JWTError:

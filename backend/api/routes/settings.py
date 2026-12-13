@@ -2,7 +2,7 @@
 
 import logging
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -55,8 +55,16 @@ async def update_setting(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Update a single application setting."""
-    if key in _SENSITIVE_KEYS:
-        return {"error": "This setting cannot be updated through the API"}
+    if key not in _DEFAULTS or key in _SENSITIVE_KEYS:
+        raise HTTPException(400, "Unknown or protected setting")
+    if key == "default_scan_profile" and value not in {"passive", "standard", "comprehensive"}:
+        raise HTTPException(422, "Invalid profile")
+    if key in {"request_rate_limit", "max_concurrent_jobs", "max_scan_duration",
+               "log_retention_days", "evidence_retention_days"}:
+        if not value.isdecimal() or len(value) > 9 or int(value) < 1:
+            raise HTTPException(422, "Expected a positive integer")
+    if key.startswith("report_") and (len(value) > 255 or (key == "report_classification" and not value.strip())):
+        raise HTTPException(422, "Invalid report setting")
 
     result = await db.execute(select(AppSettings).where(AppSettings.key == key))
     setting = result.scalar_one_or_none()

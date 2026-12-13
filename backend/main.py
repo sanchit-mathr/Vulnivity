@@ -84,7 +84,7 @@ def create_app() -> FastAPI:
     from backend.api.routes.scans import router as scans_router
     from backend.api.routes.scope import router as scope_router
     from backend.api.routes.settings import router as settings_router
-    from backend.api.routes.progress import router as progress_router
+    from backend.api.routes.progress import router as progress_router, stream_router
     from backend.api.routes.reconnaissance import router as recon_router
     from backend.api.routes.evidence import router as evidence_router
     from backend.api.routes.cve import router as cve_router
@@ -106,6 +106,7 @@ def create_app() -> FastAPI:
     app.include_router(scans_router, prefix=prefix, dependencies=_auth_dep)
     app.include_router(scope_router, prefix=prefix, dependencies=_auth_dep)
     app.include_router(settings_router, prefix=prefix, dependencies=_auth_dep)
+    app.include_router(stream_router, prefix=prefix)
     app.include_router(progress_router, prefix=prefix, dependencies=_auth_dep)
     app.include_router(recon_router, prefix=prefix, dependencies=_auth_dep)
     app.include_router(evidence_router, prefix=prefix, dependencies=_auth_dep)

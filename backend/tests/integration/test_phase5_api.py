@@ -164,3 +164,106 @@ async def test_manual_finding_create_and_retrieve(client: AsyncClient):
     assert data["finding_code"].startswith("VAPT-")
     assert data["validation_status"] == "potential"
     assert data["owasp_mappings"] == ["A05:2025"]
+
+
+@pytest.mark.asyncio
+async def test_evidence_file_lifecycle(client, tmp_path, monkeypatch):
+    from backend.config import settings
+
+    monkeypatch.setattr(settings, "evidence_dir", tmp_path)
+    _, fid = await _make_assessment_with_finding(client)
+    path = f"/api/v1/findings/{fid}/evidence"
+    for name, data in [("empty.txt", b""), ("invalid.exe", b"invalid")]:
+        assert (await client.post(path, files={"file": (name, data)})).status_code == 400
+    response = await client.post(path, files={"file": ("résumé.txt", b"review")})
+    assert response.status_code == 201
+    item = response.json()
+    assert item["source"] == "manual_upload"
+    assert (tmp_path / item["file_path"]).read_bytes() == b"review"
+    assert (await client.get(path)).json() == [item]
+    url = "/api/v1/evidence/" + item["id"]
+    download = await client.get(url + "/download")
+    assert download.content == b"review"
+    assert "filename*=UTF-8''r%C3%A9sum%C3%A9.txt" in download.headers["content-disposition"]
+    (tmp_path / item["file_path"]).write_bytes(b"modified")
+    assert (await client.get(url + "/download")).status_code == 409
+    assert (await client.delete(url)).status_code == 204
+    assert not (tmp_path / item["file_path"]).exists()
+    assert (await client.get(url)).status_code == 404
+    assert (await client.post(f"/api/v1/findings/{fid}/capture-evidence")).status_code == 410
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["executive_summary", "full_technical"])
+async def test_report_download(client, tmp_path, monkeypatch, kind):
+    from backend.config import settings
+
+    monkeypatch.setattr(settings, "reports_dir", tmp_path)
+    aid, _ = await _make_assessment_with_finding(client)
+    response = await client.post(f"/api/v1/assessments/{aid}/reports", json={"report_type": kind})
+    assert response.status_code == 201, response.text
+    report = response.json()
+    assert report["status"] == "completed"
+    pdf = await client.get("/api/v1/reports/" + report["id"] + "/download")
+    assert pdf.status_code == 200
+    assert pdf.headers["content-type"] == "application/pdf"
+    assert pdf.content.startswith(b"%PDF-")
+    assert report["metadata_"]["size_bytes"] == len(pdf.content)
+    assert report["metadata_"]["content_type"] == "application/pdf"
+    regenerated = await client.post("/api/v1/reports/" + report["id"] + "/regenerate")
+    assert regenerated.status_code == 200, regenerated.text
+    assert regenerated.json()["report_version"] == report["report_version"] + 1
+    original = await client.get("/api/v1/reports/" + report["id"] + "/download")
+    assert original.content == pdf.content
+    from pathlib import Path
+    Path(report["file_path"]).write_bytes(b"modified")
+    assert (await client.get("/api/v1/reports/" + report["id"] + "/download")).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_review_and_retest(client):
+    _, fid = await _make_assessment_with_finding(client)
+    path = f"/api/v1/findings/{fid}"
+    fields = {"title": "Reviewed", "severity": "low", "description": "Details",
+              "cvss_score": 3.1, "references": ["https://example.com"], "retest_status": "fixed"}
+    assert (await client.patch(path, json=fields)).status_code == 200
+    saved = (await client.get(path)).json()
+    for key, value in fields.items():
+        assert saved[key] == value
+    for invalid in ({"cvss_score": 11}, {"cvss_score": -1}, {"title": ""}):
+        assert (await client.patch(path, json=invalid)).status_code == 422
+    cleared = await client.patch(path, json={"cvss_score": None, "description": ""})
+    assert cleared.json()["cvss_score"] is None
+    assert cleared.json()["description"] == ""
+
+
+@pytest.mark.asyncio
+async def test_history_is_bounded_and_notes_are_redacted(client):
+    import hashlib
+    aid, fid = await _make_assessment_with_finding(client)
+    other, _ = await _make_assessment_with_finding(client)
+    note = await client.post(f"/api/v1/findings/{fid}/evidence", data={
+        "content": "Authorization: Basic private\nCookie: private\nhttps://review.invalid/?token=private",
+        "description": "password=private",
+    })
+    assert note.status_code == 201
+    assert "private" not in note.text
+    item = note.json()
+    assert item["source"] == "analyst_note"
+    assert item["sanitized"]
+    assert item["file_hash"] == hashlib.sha256(item["content"].encode()).hexdigest()
+    path = f"/api/v1/assessments/{aid}/activity"
+    first = (await client.get(path + "?limit=1")).json()
+    assert first["has_more"]
+    assert first["items"][0]["event_type"] == "evidence_added"
+    second = (await client.get(path + "?skip=1&limit=1")).json()
+    assert second["has_more"]
+    third = (await client.get(path + "?skip=2&limit=1")).json()
+    assert not third["has_more"]
+    assert third["items"][0]["event_type"] == "assessment_created"
+    assert second["items"][0]["event_type"] == "finding_created"
+    assert (await client.get(path + "?severity=info&event_type=evidence_added")).json()["items"] == first["items"]
+    assert not (await client.get(path.replace(aid, other) + "?event_type=evidence_added")).json()["items"]
+    assert (await client.get(path + "?limit=101")).status_code == 422
+    assert (await client.get(path + "?severity=unknown")).status_code == 422
+    assert (await client.get(path.replace(aid, "unknown"))).status_code == 404

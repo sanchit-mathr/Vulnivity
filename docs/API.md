@@ -111,7 +111,7 @@ Scope types: `domain` | `hostname` | `ip_address` | `cidr` | `url_path` | `exclu
 | Method | Path | Description |
 |--------|------|-------------|
 | GET | `/assessments/{id}/progress` | Poll progress snapshot |
-| WS | `/assessments/{id}/ws` | WebSocket stream (2 s push while running) |
+| WS | `/assessments/{id}/ws` | Authenticate with a JWT in the first text frame within five seconds. No URL tokens. A rejected session closes with code 4401. |
 
 ### Progress Response Fields
 
@@ -228,3 +228,53 @@ Successful list responses:
   "limit": 50
 }
 ```
+
+## Manual evidence and finding review
+
+Use the authenticated API client for downloads and uploads. Let the browser set the
+multipart boundary when sending FormData.
+
+| Method | Path | Behavior |
+| --- | --- | --- |
+| POST | `/findings/{id}/evidence` | Multipart form with a nonempty file up to 50 MiB or a text field named `content`. Optional fields include `description` and `evidence_type`. |
+| GET | `/findings/{id}/evidence` | List entries in creation order. |
+| GET | `/evidence/{id}` | Read metadata. |
+| GET | `/evidence/{id}/download` | Download file bytes or a UTF-8 note. |
+| DELETE | `/evidence/{id}` | Delete an entry and its stored file. Success returns 204. |
+| POST | `/findings/{id}/capture-evidence` | Disabled. Returns 410. |
+
+A finding PATCH can clear the CVSS score with an explicit null. Omitting the
+score preserves its value. Scores outside 0 through 10 return 422.
+
+## Assessment activity
+
+`GET /assessments/{id}/activity` returns newest-first persisted events for one assessment.
+Use `skip` and `limit` (default 20, maximum 100). The result contains `items` and
+`has_more`. Optional exact filters are `severity`, `event_type`, `phase` and `tool`.
+The per-job logs endpoint uses `skip` and `limit` (default 100, maximum 200).
+
+New text notes mask common credential patterns before storage. Inspect all
+notes and files manually before upload. File bytes are kept unchanged.
+Downloads with a stored SHA-256 digest return 409 if the content has changed.
+The same check applies to PDF downloads. Old records without hashes cannot
+be verified. Reports must resolve inside the configured reports directory.
+
+### Phase 3 history and reconnection
+
+The authenticated activity endpoint accepts an exclusive `before` event ID from
+the same assessment instead of a nonzero `skip`. Results use descending UTC
+timestamp and ID. Optional inclusive `since` and `until` timestamps accept ISO
+8601 values. Naive timestamps are treated as UTC. Each item includes assessment
+and job identifiers, event type, severity, message, phase, tool, timestamp and
+nullable structured details. Older entries may lack job or tool attribution.
+
+Use `?watch=1` on the assessment WebSocket to keep a pending draft subscribed.
+Send the JWT as the first text frame. The progress payload includes
+`last_activity_at`, `updated_at` and stable recent event IDs. Reconcile a new
+snapshot with the historical endpoint after reconnect. A page contains up to
+100 records. No raw tool output is needed for this feed.
+
+Evidence metadata now includes a nullable source. Older records have no
+asserted source. New PDF metadata includes size_bytes, content_type and
+finding_counts. Hash checks detect changes relative to stored digests and
+do not establish immutability.

@@ -75,3 +75,7 @@ class TestPathTraversalProtection:
         # Should not raise
         result = em_module.get_evidence_path("VAPT-001/file.txt")
         assert result.exists()
+
+    def test_rejects_sibling_with_shared_prefix(self, tmp_path):
+        with pytest.raises(ValueError):
+            em_module.get_evidence_path(str(tmp_path.with_name(tmp_path.name + "-other") / "note.txt"))

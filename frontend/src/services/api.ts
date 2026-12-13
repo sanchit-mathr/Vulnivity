@@ -17,19 +17,18 @@ export class ApiError extends Error {
   }
 }
 
-function getToken(): string | null {
+export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY)
 }
 
-async function request<T>(
+async function send(
   method: string,
   path: string,
   body?: unknown,
-): Promise<T> {
+): Promise<Response> {
   const url = `${BASE_URL}${path}`
   const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    Accept: 'application/json',
+    Accept: '*/*',
   }
   const token = getToken()
   if (token) {
@@ -37,7 +36,10 @@ async function request<T>(
   }
 
   const init: RequestInit = { method, headers }
-  if (body !== undefined) {
+  if (body instanceof FormData) {
+    init.body = body
+  } else if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
     init.body = JSON.stringify(body)
   }
 
@@ -54,13 +56,31 @@ async function request<T>(
     let detail = `HTTP ${response.status}`
     try {
       const json = await response.json()
-      detail = json.detail ?? detail
+      if (typeof json.detail === 'string') detail = json.detail
+      else if (Array.isArray(json.detail)) {
+        detail = json.detail.map((issue: { msg: string }) => issue.msg).join(', ') || detail
+      }
     } catch {
       // ignore parse error
     }
     throw new ApiError(response.status, detail)
   }
 
+  return response
+}
+
+export async function downloadFile(path: string, name: string) {
+  const response = await send('GET', path)
+  const url = URL.createObjectURL(await response.blob())
+  const link = document.createElement('a')
+  link.href = url
+  link.download = name
+  link.click()
+  window.setTimeout(() => URL.revokeObjectURL(url), 30000)
+}
+
+async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const response = await send(method, path, body)
   if (response.status === 204) {
     return undefined as T
   }
@@ -74,4 +94,9 @@ export const api = {
   patch: <T>(path: string, body?: unknown) => request<T>('PATCH', path, body),
   put: <T>(path: string, body?: unknown) => request<T>('PUT', path, body),
   delete: <T>(path: string) => request<T>('DELETE', path),
+}
+
+// SQLite returns UTC timestamps without a zone on reload.
+export function apiDate(value: string) {
+  return new Date(/(?:Z|[+-]\d{2}:\d{2})$/i.test(value) ? value : value + 'Z')
 }

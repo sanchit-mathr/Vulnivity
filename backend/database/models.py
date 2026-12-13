@@ -14,6 +14,7 @@ from sqlalchemy import (
     Enum,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -384,6 +385,8 @@ class Finding(Base):
 class Evidence(Base):
     __tablename__ = "evidence"
 
+    source: Mapped[str | None] = mapped_column(String(32), nullable=True)
+
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     finding_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("findings.id", ondelete="CASCADE"), nullable=False, index=True
@@ -473,6 +476,9 @@ class Report(Base):
 
 class ActivityLog(Base):
     __tablename__ = "activity_logs"
+    __table_args__ = (Index("ix_activity_history", "assessment_id", "timestamp", "id"),)
+
+    details: Mapped[dict | None] = mapped_column(JSON, nullable=True)
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     assessment_id: Mapped[str | None] = mapped_column(

@@ -13,7 +13,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.config import settings
@@ -39,14 +39,13 @@ def validate_report_data(report_data: "ReportData", report_type: str) -> None:  
 async def _next_report_version(db: AsyncSession, assessment_id: str, report_type: str) -> int:
     """Return the next version number for this assessment+type combination."""
     result = await db.execute(
-        select(Report)
+        select(func.max(Report.report_version))
         .where(
             Report.assessment_id == assessment_id,
             Report.report_type == report_type,
         )
     )
-    existing = result.scalars().all()
-    return len(existing) + 1
+    return (result.scalar_one() or 0) + 1
 
 
 async def generate_report(
@@ -127,7 +126,7 @@ async def generate_report(
         # Determine output path
         reports_dir = settings.reports_dir / assessment.assessment_code
         reports_dir.mkdir(parents=True, exist_ok=True)
-        filename = f"{report_code}_v{version}.pdf"
+        filename = f"{report_code}_v{version}_{report_id}.pdf"
         output_path = reports_dir / filename
 
         # Generate PDF
@@ -148,6 +147,12 @@ async def generate_report(
         # Update record
         report.file_path = str(output_path)
         report.file_hash = file_hash
+        report.metadata_ = {
+            **(report.metadata_ or {}),
+            "size_bytes": len(pdf_bytes),
+            "content_type": "application/pdf",
+            "finding_counts": report_data.finding_counts,
+        }
         report.generated_at = datetime.now(timezone.utc)
         report.status = ReportStatus.COMPLETED
         await db.flush()
@@ -163,7 +168,7 @@ async def generate_report(
         report.status = ReportStatus.FAILED
         report.metadata_ = {
             **(report.metadata_ or {}),
-            "error": str(exc),
+            "error": "Report generation failed. Review server diagnostics.",
         }
         await db.flush()
         raise

@@ -4,6 +4,7 @@ All settings are loaded from environment variables or a .env file.
 """
 
 from pathlib import Path
+import secrets
 from typing import Literal
 
 from pydantic import field_validator
@@ -24,7 +25,14 @@ class Settings(BaseSettings):
     app_host: str = "127.0.0.1"
     app_port: int = 8080
     debug: bool = False
-    secret_key: str = "dev-secret-key-change-in-production"
+    secret_key: str = ""
+
+    @field_validator("secret_key")
+    @classmethod
+    def private_signing_key(cls, value: str) -> str:
+        if value.strip() in {"", "dev-secret-key-change-in-production", "change-this-to-a-long-random-secret-key"}:
+            return secrets.token_urlsafe(48)
+        return value
 
     # Database
     database_url: str = f"sqlite+aiosqlite:///{BASE_DIR}/data/database/vulnivity.db"
