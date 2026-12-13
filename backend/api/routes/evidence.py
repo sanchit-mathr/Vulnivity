@@ -16,7 +16,7 @@ from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, field_serializer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -49,6 +49,11 @@ class EvidenceResponse(BaseModel):
     sanitized: bool
     created_at: datetime
     model_config = {"from_attributes": True}
+
+    @field_serializer("content", "description")
+    def safe_text(self, value: str | None) -> str | None:
+        return _sanitize_text(value) if value else value
+
 
 
 @router.get("/findings/{finding_id}/evidence", response_model=list[EvidenceResponse])
@@ -186,6 +191,8 @@ async def download_evidence(evidence_id: str, db: AsyncSession = Depends(get_db)
             raise HTTPException(status_code=404, detail="Evidence file not found on disk")
         if ev.file_hash and hashlib.sha256(data).hexdigest() != ev.file_hash:
             raise HTTPException(409, "Evidence integrity check failed")
+        if ev.content or ev.evidence_type == EvidenceType.SCANNER_OUTPUT:
+            data = _sanitize_text(data.decode("utf-8", errors="replace")).encode()
         filename = quote(PureWindowsPath(ev.file_path).name)
         return Response(
             content=data,
@@ -196,7 +203,7 @@ async def download_evidence(evidence_id: str, db: AsyncSession = Depends(get_db)
         if ev.file_hash and hashlib.sha256(ev.content.encode()).hexdigest() != ev.file_hash:
             raise HTTPException(409, "Evidence integrity check failed")
         return Response(
-            content=ev.content.encode("utf-8"),
+            content=_sanitize_text(ev.content).encode("utf-8"),
             media_type="text/plain",
             headers={"Content-Disposition": 'attachment; filename="evidence.txt"'},
         )

@@ -78,7 +78,7 @@ export default function Tools() {
       <div>
         <h1 className="text-xl font-semibold text-white">Tool Availability</h1>
         <p className="text-sm text-gray-500 mt-0.5">
-          Status of external security tools. Missing tools disable related assessment modules.
+          Availability does not confirm that a tool completed an assessment.
         </p>
       </div>
 
@@ -88,6 +88,8 @@ export default function Tools() {
         </div>
       ) : error ? (
         <div className="card border-red-700 text-red-300">{error}</div>
+      ) : !tools.length ? (
+        <p role="status">Tool status unavailable.</p>
       ) : (
         <div className="space-y-3">
           {tools.map((tool) => (
@@ -111,7 +113,7 @@ export default function Tools() {
                 </div>
                 {!tool.available && (
                   <p className="text-sm text-gray-500 mt-0.5">
-                    {tool.error ?? 'Not installed'}
+                    {tool.error || 'No status details provided.'}
                   </p>
                 )}
                 {tool.platform_notes && (
@@ -129,7 +131,7 @@ export default function Tools() {
                       : 'bg-gray-700 text-gray-400'
                   }`}
                 >
-                  {tool.available ? 'Available' : 'Not installed'}
+                  {tool.available ? 'Available' : 'Unavailable'}
                 </span>
               </div>
             </div>

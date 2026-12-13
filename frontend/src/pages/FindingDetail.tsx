@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
-import { Save, ArrowLeft, FileText } from 'lucide-react'
+import { Save, ArrowLeft } from 'lucide-react'
 import { findingService } from '../services/findingService'
 import type { Finding, ValidationStatus, RemediationStatus, RetestStatus } from '../types'
 import EvidencePanel from '../components/EvidencePanel'
@@ -36,7 +36,7 @@ export default function FindingDetail() {
   const [error, setError] = useState<string | null>(null)
 
   const [details, setDetails] = useState({
-    title: '', description: '', confidence: '', cvss_version: '',
+    title: '', description: '', severity_rationale: '', confidence: '', cvss_version: '',
     owasp_mappings: '', cwe_ids: '', references: '', severity: 'medium' as Finding['severity'],
   })
 
@@ -51,6 +51,26 @@ export default function FindingDetail() {
   const [cvssScore, setCvssScore] = useState('')
   const [cvssVector, setCvssVector] = useState('')
 
+  function populate(f: Finding) {
+    setFinding(f)
+    setDetails({
+      severity_rationale: f.severity_rationale ?? '',
+      title: f.title, description: f.description ?? '', severity: f.severity,
+      confidence: f.confidence ?? '', cvss_version: f.cvss_version ?? '',
+      owasp_mappings: f.owasp_mappings?.join('\n') ?? '',
+      cwe_ids: f.cwe_ids?.join('\n') ?? '', references: f.references?.join('\n') ?? '',
+    })
+    setBusinessImpact(f.business_impact ?? '')
+    setTechnicalImpact(f.technical_impact ?? '')
+    setRootCause(f.root_cause ?? '')
+    setReproSteps(f.reproduction_steps ?? '')
+    setRemediationGuidance(f.remediation_guidance ?? '')
+    setValidationNotes(f.validation_notes ?? '')
+    setReviewer(f.reviewer ?? '')
+    setCvssScore(f.cvss_score?.toString() ?? '')
+    setCvssVector(f.cvss_vector ?? '')
+  }
+
   useEffect(() => {
     if (!id) return
     let active = true
@@ -59,23 +79,8 @@ export default function FindingDetail() {
     setFinding(null)
     findingService.get(id).then((f) => {
       if (!active) return
-      setFinding(f as Finding)
-      setDetails({
-        title: f.title, description: f.description ?? '', severity: f.severity,
-        confidence: f.confidence ?? '', cvss_version: f.cvss_version ?? '',
-        owasp_mappings: f.owasp_mappings?.join('\n') ?? '',
-        cwe_ids: f.cwe_ids?.join('\n') ?? '', references: f.references?.join('\n') ?? '',
-      })
-      setBusinessImpact(f.business_impact ?? '')
-      setTechnicalImpact(f.technical_impact ?? '')
-      setRootCause(f.root_cause ?? '')
-      setReproSteps(f.reproduction_steps ?? '')
-      setRemediationGuidance(f.remediation_guidance ?? '')
-      setValidationNotes(f.validation_notes ?? '')
-      setReviewer(f.reviewer ?? '')
-      setCvssScore(f.cvss_score?.toString() ?? '')
-      setCvssVector(f.cvss_vector ?? '')
-    }).catch(() => { if (active) setError('Finding not found') })
+      populate(f)
+    }).catch(() => { if (active) setError('Could not load this finding.') })
       .finally(() => { if (active) setLoading(false) })
     return () => { active = false }
   }, [id])
@@ -90,7 +95,7 @@ export default function FindingDetail() {
     setError(null)
     setSaving(true)
     try {
-      const updated = await findingService.update(id, {
+      const edits = {
         ...details,
         title: details.title.trim(),
         references: lines(details.references),
@@ -105,8 +110,14 @@ export default function FindingDetail() {
         reviewer: reviewer,
         cvss_score: score,
         cvss_vector: cvssVector,
-      })
-      setFinding(updated as Finding)
+      }
+      // Never promote an unchanged suggestion to a reviewer-authored value.
+      for (const key of Object.keys(edits) as (keyof typeof edits)[]) {
+        const value = edits[key]
+        const original = finding[key] ?? (Array.isArray(value) ? [] : key === 'cvss_score' ? null : '')
+        if (JSON.stringify(value) === JSON.stringify(original)) Reflect.deleteProperty(edits, key)
+      }
+      if (Object.keys(edits).length) populate(await findingService.update(id, edits))
       setSaved(true)
       setTimeout(() => setSaved(false), 2000)
     } catch (err) {
@@ -117,7 +128,9 @@ export default function FindingDetail() {
   }
 
   async function changeStatus(field: 'validation_status' | 'remediation_status' | 'retest_status', value: string) {
-    if (!id || !finding) return
+    if (!id || !finding || saving) return
+    setSaving(true)
+    setError(null)
     try {
       if (field === 'validation_status') {
         const updated = await findingService.validate(id, value as ValidationStatus)
@@ -128,6 +141,8 @@ export default function FindingDetail() {
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Update failed')
+    } finally {
+      setSaving(false)
     }
   }
 
@@ -154,12 +169,21 @@ export default function FindingDetail() {
       </div>
 
       {error && <p role="alert" className="text-red-300">{error}</p>}
+      {!!finding.derived_fields?.length && (
+        <p className="text-sm text-amber-200" role="note">
+          Suggested from the saved observation: {finding.derived_fields.map(key =>
+            key === 'reproduction_steps' ? 'evidence review steps' : key.replace(/_/g, ' ')).join(', ')}.
+          Review these fields before relying on them. No live retest was performed by this view.
+        </p>
+      )}
+      {finding.cvss_score == null && <p className="text-xs text-gray-400">CVSS unscored. No score was recorded.</p>}
       {/* Status controls */}
       <div className="card">
         <div className="grid grid-cols-3 gap-4">
           <Field label="Validation Status">
             <select
               className="input text-sm py-1.5"
+              disabled={saving}
               value={finding.validation_status}
               onChange={(e) => changeStatus('validation_status', e.target.value)}
             >
@@ -171,6 +195,7 @@ export default function FindingDetail() {
           <Field label="Remediation Status">
             <select
               className="input text-sm py-1.5"
+              disabled={saving}
               value={finding.remediation_status}
               onChange={(e) => changeStatus('remediation_status', e.target.value)}
             >
@@ -182,6 +207,7 @@ export default function FindingDetail() {
           <Field label="Retest Status">
             <select
               className="input text-sm py-1.5"
+              disabled={saving}
               value={finding.retest_status}
               onChange={(e) => changeStatus('retest_status', e.target.value)}
             >
@@ -209,6 +235,14 @@ export default function FindingDetail() {
                 <option key={value} value={value}>{value}</option>)}
             </select>
           </Field>
+          <div className="col-span-2">
+            <Field label="Severity rationale">
+              <textarea className="input" rows={3} aria-label="Severity rationale" maxLength={4000}
+                placeholder="Explain the impact and likelihood behind this rating."
+                value={details.severity_rationale}
+                onChange={e => setDetails({ ...details, severity_rationale: e.target.value })} />
+            </Field>
+          </div>
           <Field label="Confidence">
             <input className="input" maxLength={50} value={details.confidence}
               onChange={e => setDetails({ ...details, confidence: e.target.value })} />
@@ -270,7 +304,7 @@ export default function FindingDetail() {
           />
         </Field>
 
-        <Field label="Steps to Reproduce">
+        <Field label={finding.derived_fields?.includes('reproduction_steps') ? 'Steps to review saved evidence' : 'Steps to Reproduce'}>
           <textarea
             className="input resize-none text-sm font-mono"
             rows={4}
@@ -314,20 +348,11 @@ export default function FindingDetail() {
         </Field>
       </div>
 
-      {/* Scanner evidence */}
-      {finding.scanner_raw?.evidence != null && (
-        <div className="card space-y-2">
-          <h2 className="text-sm font-semibold text-gray-300 uppercase tracking-wide flex items-center gap-2">
-            <FileText size={14} /> Scanner Evidence
-          </h2>
-          <pre className="bg-surface-900 rounded p-3 text-xs text-gray-400 overflow-x-auto whitespace-pre-wrap font-mono">
-            {typeof finding.scanner_raw.evidence === 'string'
-              ? finding.scanner_raw.evidence
-              : JSON.stringify(finding.scanner_raw.evidence, null, 2)}
-          </pre>
-        </div>
-      )}
-
+      <div className="card grid sm:grid-cols-3 gap-3 text-sm break-words">
+        <Field label="Category">{finding.vulnerability_type || 'Unspecified'}</Field>
+        <Field label="Source">{finding.discovered_by || 'Unspecified'}</Field>
+        <Field label="Affected asset">{finding.affected_asset || 'Unspecified'}</Field>
+      </div>
       <EvidencePanel key={finding.id} findingId={finding.id} />
 
       <div className="card space-y-3">

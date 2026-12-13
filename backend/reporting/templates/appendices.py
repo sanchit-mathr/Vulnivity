@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from xml.sax.saxutils import escape
 from reportlab.lib import colors
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import cm
@@ -118,14 +119,14 @@ def build_appendices(data: ReportData) -> list:
             Paragraph("<b>Finding</b>", _TABLE_H),
             Paragraph("<b>Type</b>", _TABLE_H),
             Paragraph("<b>Description</b>", _TABLE_H),
-            Paragraph("<b>File Reference</b>", _TABLE_H),
+            Paragraph("<b>Evidence ID</b>", _TABLE_H),
         ]]
         for code, title, ev in all_evidence:
             ev_rows.append([
                 Paragraph(code, _TABLE_C),
                 Paragraph(ev.get("type", "").replace("_", " ").title(), _TABLE_C),
-                Paragraph(ev.get("description", "")[:80], _TABLE_C),
-                Paragraph(ev.get("file_path") or "Inline", _TABLE_C),
+                Paragraph(escape(ev.get("description", "")[:80]), _TABLE_C),
+                Paragraph(ev.get("id") or "Unrecorded", _TABLE_C),
             ])
         ev_table = Table(ev_rows, colWidths=[2.5 * cm, 3 * cm, 7 * cm, 4.5 * cm],
                          repeatRows=1, splitByRow=True)

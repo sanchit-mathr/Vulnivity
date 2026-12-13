@@ -69,6 +69,19 @@ async function send(
   return response
 }
 
+export async function evidenceImage(id: string) {
+  const response = await send('GET', '/evidence/' + id + '/download')
+  const blob = await response.blob()
+  const header = new Uint8Array(await blob.slice(0, 12).arrayBuffer())
+  const magic = String.fromCharCode(...header)
+  const type = magic.startsWith('\x89PNG\r\n\x1a\n') ? 'image/png'
+    : magic.startsWith('\xff\xd8\xff') ? 'image/jpeg'
+    : /^GIF8[79]a/.test(magic) ? 'image/gif'
+    : magic.startsWith('RIFF') && magic.slice(8) === 'WEBP' ? 'image/webp' : ''
+  if (!type) throw new Error('Unsupported screenshot format.')
+  return URL.createObjectURL(blob.slice(0, blob.size, type))
+}
+
 export async function downloadFile(path: string, name: string) {
   const response = await send('GET', path)
   const url = URL.createObjectURL(await response.blob())

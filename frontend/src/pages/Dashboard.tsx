@@ -71,7 +71,7 @@ export default function Dashboard() {
           setRecentAssessments(assessmentsData.value.items)
         if (findingsData.status === 'fulfilled') setRecentFindings(findingsData.value.items)
         if (toolsData.status === 'fulfilled') setTools(toolsData.value.tools)
-      } catch (err) {
+      } catch {
         setError('Failed to load dashboard data. Is the backend running?')
       } finally {
         setLoading(false)
@@ -235,7 +235,7 @@ export default function Dashboard() {
                 {tool.available ? (
                   <p className="text-xs text-gray-500 truncate">{tool.version ?? 'Installed'}</p>
                 ) : (
-                  <p className="text-xs text-gray-500">Not installed</p>
+                  <p className="text-xs text-gray-500">Unavailable</p>
                 )}
               </div>
             ))}

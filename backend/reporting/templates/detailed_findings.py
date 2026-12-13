@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import hashlib
+from io import BytesIO
+from xml.sax.saxutils import escape
+
+from PIL import Image as Raster
+from backend.core.evidence_manager import get_evidence_content
+
 from reportlab.lib import colors
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import cm
 from reportlab.platypus import (
+    Image,
     HRFlowable,
     KeepTogether,
     Paragraph,
@@ -53,12 +61,30 @@ def _sev_text_colour(sev: str) -> colors.Color:
     return colors.white if sev in ("critical", "high") else colors.HexColor("#222222")
 
 
+def _preview(ev: dict):
+    """Render a bounded raster preview only when the stored hash matches."""
+    data = get_evidence_content(ev["file_path"])
+    if not data or hashlib.sha256(data).hexdigest() != ev.get("file_hash"):
+        return None
+    try:
+        with Raster.open(BytesIO(data), formats=["PNG", "JPEG", "GIF", "WEBP"]) as image:
+            if image.width * image.height > 16_000_000:
+                return None
+            image.thumbnail((1200, 900))
+            buf = BytesIO()
+            image.convert("RGB").save(buf, "PNG")
+            buf.seek(0)
+            return Image(buf, width=15 * cm, height=10 * cm, kind="proportional")
+    except (OSError, ValueError, Raster.DecompressionBombError):
+        return None
+
+
 def _render_field(label: str, value: str) -> list:
     """Render a labelled field, using placeholder style if the value is a placeholder."""
     items = [Paragraph(label.upper(), _LABEL)]
     is_placeholder = value == "Requires reviewer input"
     style = _PLACEHOLDER if is_placeholder else _BODY
-    items.append(Paragraph(value, style))
+    items.append(Paragraph(escape(value).replace("\n", "<br/>"), style))
     return items
 
 
@@ -72,7 +98,7 @@ def _build_finding_block(finding: ReportFinding, index: int) -> list:
     # Finding header
     header_data = [[
         Paragraph(
-            f'<font color="white"><b>Finding {index}: {finding.title}</b></font>',
+            f'<font color="white"><b>Finding {index}: {escape(finding.title)}</b></font>',
             ParagraphStyle("FHdr", fontName="Helvetica-Bold", fontSize=11, textColor=colors.white),
         ),
         Paragraph(
@@ -100,8 +126,8 @@ def _build_finding_block(finding: ReportFinding, index: int) -> list:
         [Paragraph("Finding Code", _LABEL), Paragraph("Endpoint", _LABEL),
          Paragraph("CVSS Score", _LABEL), Paragraph("Status", _LABEL)],
         [Paragraph(finding.finding_code, _TABLE_C),
-         Paragraph(finding.affected_endpoint or "—", _TABLE_C),
-         Paragraph(str(finding.cvss_score) if finding.cvss_score else "—", _TABLE_C),
+         Paragraph(escape(finding.affected_endpoint) or "—", _TABLE_C),
+         Paragraph(str(finding.cvss_score) if finding.cvss_score is not None else "—", _TABLE_C),
          Paragraph(finding.validation_status.replace("_", " ").title(), _TABLE_C)],
     ]
     meta_table = Table(meta_data, colWidths=[3.5 * cm, 7 * cm, 2.5 * cm, 4 * cm])
@@ -123,10 +149,24 @@ def _build_finding_block(finding: ReportFinding, index: int) -> list:
     # 2. Technical Details (CVSS, CWE, CVE)
     flowables.append(Paragraph("2. TECHNICAL DETAILS", _LABEL))
     tech_lines = []
-    if finding.cvss_score:
+    if finding.derived_fields:
+        tech_lines.append("Suggested from saved observation: " + ", ".join(
+            key.replace("_", " ") for key in finding.derived_fields
+        ))
+    for label, value in (("Asset", finding.affected_asset), ("Category", finding.category),
+                         ("Source", finding.discovered_by)):
+        if value:
+            tech_lines.append(f"{label}: {value}")
+    if finding.severity_rationale:
+        tech_lines.append("Severity rationale: " + finding.severity_rationale)
+    if finding.cvss_score is not None:
         tech_lines.append(
-            f"CVSS {finding.cvss_version or 'v3'}: {finding.cvss_score} — {finding.cvss_vector or 'N/A'}"
+            f"CVSS {finding.cvss_version or 'version unrecorded'}: {finding.cvss_score} — {finding.cvss_vector or 'N/A'}"
         )
+    else:
+        tech_lines.append("CVSS score not recorded.")
+        if finding.cvss_vector:
+            tech_lines.append(f"Recorded vector: {finding.cvss_vector}")
     if finding.cwe_ids:
         tech_lines.append("CWE: " + ", ".join(finding.cwe_ids))
     if finding.cve_ids:
@@ -139,7 +179,7 @@ def _build_finding_block(finding: ReportFinding, index: int) -> list:
         tech_lines.append(f"Confidence: {finding.confidence.title()}")
     if tech_lines:
         for line in tech_lines:
-            flowables.append(Paragraph(line, _BODY))
+            flowables.append(Paragraph(escape(line), _BODY))
     else:
         flowables.append(Paragraph("No additional technical details recorded.", _BODY))
 
@@ -148,27 +188,32 @@ def _build_finding_block(finding: ReportFinding, index: int) -> list:
     if finding.evidence_items:
         for ev in finding.evidence_items:
             ev_type = ev.get("type", "").replace("_", " ").title()
-            ev_desc = ev.get("description", "")
-            # Reference by description only — do not embed file content
+            ev_desc = escape(ev.get("description") or "")
+
             if ev.get("file_path"):
                 flowables.append(Paragraph(
-                    f"• [{ev_type}] {ev_desc} (File reference: {ev['file_path']})",
+                    f"• [{ev_type}] {ev_desc} (Evidence ID: {ev.get('id')})",
                     _BODY,
                 ))
+                if ev.get("type") == "screenshot":
+                    preview = _preview(ev)
+                    flowables.append(preview or Paragraph("Screenshot preview unavailable.", _BODY))
             elif ev.get("content"):
                 # Show up to 500 chars of inline content (HTTP requests/responses, notes)
                 content_preview = ev["content"][:500]
                 if len(ev["content"]) > 500:
                     content_preview += "\n... [truncated]"
                 flowables.append(Paragraph(f"[{ev_type}] {ev_desc}", _BODY))
-                flowables.append(Paragraph(content_preview, _CODE))
+                flowables.append(Paragraph(escape(content_preview), _CODE))
             else:
                 flowables.append(Paragraph(f"• [{ev_type}] {ev_desc}", _BODY))
     else:
         flowables.append(Paragraph("No evidence items recorded.", _BODY))
 
     # 4. Reproduction Steps
-    flowables.extend(_render_field("4. Reproduction Steps", finding.reproduction_steps))
+    step_label = ("4. Saved evidence review steps" if "reproduction_steps" in finding.derived_fields
+                  else "4. Reproduction Steps")
+    flowables.extend(_render_field(step_label, finding.reproduction_steps))
 
     # 5. Impact
     flowables.extend(_render_field("5. Technical Impact", finding.technical_impact))
@@ -194,7 +239,7 @@ def _build_finding_block(finding: ReportFinding, index: int) -> list:
     flowables.append(Paragraph("10. REFERENCES", _LABEL))
     if finding.references:
         for ref in finding.references:
-            flowables.append(Paragraph(f"• {ref}", _BODY))
+            flowables.append(Paragraph(f"• {escape(ref)}", _BODY))
     else:
         flowables.append(Paragraph("No external references provided.", _BODY))
 

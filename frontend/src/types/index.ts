@@ -100,6 +100,8 @@ export interface Finding {
   finding_code: string
   title: string
   description: string | null
+  derived_fields?: string[]
+  severity_rationale: string | null
   vulnerability_type: string | null
   severity: Severity
   cvss_version: string | null

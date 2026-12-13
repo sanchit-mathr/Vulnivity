@@ -17,7 +17,7 @@ from backend.api.schemas import (
 from backend.core.event_manager import EventManager
 from backend.database.database import get_db
 from backend.database.models import Severity, ValidationStatus
-from backend.database.repositories import FindingRepository
+from backend.database.repositories import AssessmentRepository, FindingRepository
 
 logger = logging.getLogger("Vulnivity.api.findings")
 router = APIRouter(prefix="/findings", tags=["Findings"])
@@ -28,19 +28,28 @@ async def list_findings(
     assessment_id: str | None = Query(default=None),
     severity: Severity | None = Query(default=None),
     validation_status: ValidationStatus | None = Query(default=None),
+    search: str | None = Query(default=None, max_length=512),
+    category: str | None = Query(default=None, max_length=512),
+    source: str | None = Query(default=None, max_length=512),
+    asset: str | None = Query(default=None, max_length=512),
+    endpoint: str | None = Query(default=None, max_length=512),
     skip: int = Query(default=0, ge=0),
     limit: int = Query(default=100, ge=1, le=500),
     db: AsyncSession = Depends(get_db),
 ) -> FindingListResponse:
     repo = FindingRepository(db)
-    items = await repo.get_all(
+    items, total = await repo.review_page(
+        search=search,
+        category=category,
+        source=source,
+        asset=asset,
+        endpoint=endpoint,
         assessment_id=assessment_id,
         severity=severity,
         validation_status=validation_status,
         skip=skip,
         limit=limit,
     )
-    total = len(items)
     return FindingListResponse(
         items=[FindingResponse.model_validate(f) for f in items],
         total=total,
@@ -55,6 +64,8 @@ async def create_finding(
     db: AsyncSession = Depends(get_db),
 ) -> FindingResponse:
     repo = FindingRepository(db)
+    if await AssessmentRepository(db).get_by_id(payload.assessment_id) is None:
+        raise HTTPException(status_code=404, detail="Assessment not found")
     finding_code = await repo.next_finding_code(payload.assessment_id)
     data = payload.model_dump()
     data["finding_code"] = finding_code

@@ -267,3 +267,146 @@ async def test_history_is_bounded_and_notes_are_redacted(client):
     assert (await client.get(path + "?limit=101")).status_code == 422
     assert (await client.get(path + "?severity=unknown")).status_code == 422
     assert (await client.get(path.replace(aid, "unknown"))).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_review_page_filters_and_total(client: AsyncClient):
+    aid, _ = await _make_assessment_with_finding(client)
+    for title in ["Review 100%", "Review 100% again", "Review 1000"]:
+        result = await client.post("/api/v1/findings", json={
+            "assessment_id": aid, "title": title, "vulnerability_type": "Policy",
+            "affected_asset": "Local", "affected_endpoint": "/review", "discovered_by": "Manual",
+        })
+        assert result.status_code == 201
+        assert result.json()["scanner_raw"] is None
+    params = dict(search="100%", assessment_id=aid, category="policy", asset="local",
+                  endpoint="review", source="manual", limit=1)
+    pages = [(await client.get("/api/v1/findings", params={**params, "skip": i})).json()
+             for i in range(3)]
+    assert [page["total"] for page in pages] == [2, 2, 2]
+    assert pages[0]["items"][0]["id"] != pages[1]["items"][0]["id"]
+    assert pages[2]["items"] == []
+    for key in ("category", "asset", "endpoint", "source", "assessment_id"):
+        response = await client.get("/api/v1/findings", params={**params, key: "absent"})
+        assert response.json()["total"] == 0
+
+
+@pytest.mark.asyncio
+async def test_unknown_assessment_cannot_receive_finding(client: AsyncClient):
+    result = await client.post("/api/v1/findings", json={"assessment_id": "missing", "title": "Test"})
+    assert result.status_code == 404
+
+
+def test_raw_data_excluded_from_review_json():
+    from backend.api.schemas import FindingResponse
+
+    finding = FindingResponse.model_construct(scanner_raw={"evidence": "private-value"})
+    assert finding.model_dump()["scanner_raw"] is None
+    assert "private-value" not in finding.model_dump_json()
+
+
+@pytest.mark.asyncio
+async def test_saved_inventory_review(client, db_session):
+    from backend.database.models import Asset, Endpoint, Technology
+
+    aid, _ = await _make_assessment_with_finding(client)
+    other, _ = await _make_assessment_with_finding(client)
+    for i in range(26):
+        db_session.add(Asset(assessment_id=aid, asset_type="sample", asset_value=f"row{i}",
+                             evidence="private"))
+        db_session.add(Technology(assessment_id=aid, technology_name=f"sample{i}", evidence="private"))
+        db_session.add(Endpoint(assessment_id=aid, url=f"https://user:private@example.invalid/{i}?key=private",
+                                path=f"/{i}#private", parameters={"key": "private"}))
+    await db_session.flush()
+    base = f"/api/v1/assessments/{aid}"
+    stats = (await client.get(base + "/recon-summary")).json()
+    assert len(stats["top_technologies"]) == 10
+    for tab in ["assets", "endpoints", "technologies"]:
+        assert stats[tab + "_total"] == 26
+        first = await client.get(f"{base}/{tab}?limit=25")
+        last = await client.get(f"{base}/{tab}?skip=25&limit=25")
+        assert "private" not in first.text + last.text
+        assert len(first.json()) == 25 and len(last.json()) == 1
+        assert last.json()[0]["id"] not in {row["id"] for row in first.json()}
+        assert (await client.get(f"/api/v1/assessments/{other}/{tab}")).json() == []
+
+
+@pytest.mark.asyncio
+async def test_review_rationale(client):
+    _, fid = await _make_assessment_with_finding(client)
+    path = f"/api/v1/findings/{fid}"
+    initial = (await client.get(path)).json()
+    assert initial["severity_rationale"]
+    assert "severity_rationale" in initial["derived_fields"]
+    for value in ("Limited business impact", ""):
+        response = await client.patch(path, json={"severity_rationale": value})
+        assert response.status_code == 200
+        saved = (await client.get(path)).json()
+        assert saved["severity_rationale"] == value
+        assert "severity_rationale" not in saved["derived_fields"]
+    assert (await client.patch(path, json={"severity_rationale": "x" * 4001})).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_review_defaults_and_legacy_cookie_mask(client, db_session):
+    from backend.database.models import Evidence, EvidenceType, Finding
+    aid, fid = await _make_assessment_with_finding(client)
+    finding = await db_session.get(Finding, fid)
+    finding.title = "Cookie 'sample' missing SameSite attribute"
+    finding.discovered_by = "cookie_check"
+    finding.severity = "low"
+    finding.root_cause = "Reviewed by analyst"
+    evidence = Evidence(assessment_id=aid, finding_id=fid, evidence_type=EvidenceType.SCANNER_OUTPUT,
+                        content="Evidence: Set-Cookie: demo=private-marker; PHPSESSID=private-marker")
+    db_session.add(evidence)
+    await db_session.flush()
+    path = f"/api/v1/findings/{fid}"
+    data = (await client.get(path)).json()
+    assert data["affected_asset"] == "example.com"
+    assert data["root_cause"] == "Reviewed by analyst"
+    assert data["cvss_score"] is None
+    assert "reproduction_steps" in data["derived_fields"]
+    assert data["severity_rationale"]
+    for url in [path + "/evidence", f"/api/v1/evidence/{evidence.id}/download"]:
+        response = await client.get(url)
+        assert response.status_code == 200
+        assert "private-marker" not in response.text
+        assert "[REDACTED]" in response.text
+
+
+@pytest.mark.asyncio
+async def test_existing_and_unknown_review_types(client, db_session):
+    from backend.core.review_context import RULES
+    from backend.database.models import Finding
+    aid, fid = await _make_assessment_with_finding(client)
+    record = await db_session.get(Finding, fid)
+    record.cvss_vector = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:N/I:N/A:N"
+    record.cvss_score = 0.0
+    record.business_impact = "Owner assessment"
+    for rule in [*RULES, "future-rule"]:
+        record.scanner_raw = {"rule_id": rule, "detection_confidence": "medium",
+                              "evidence": "private-marker"}
+        await db_session.flush()
+        response = await client.get(f"/api/v1/findings/{fid}")
+        data = response.json()
+        assert "private-marker" not in response.text
+        assert data["business_impact"] == "Owner assessment"
+        assert data["cvss_version"] == "3.1" and data["cvss_score"] == 0
+        assert data["confidence"] == "medium"
+        for key in ("description", "severity_rationale", "technical_impact", "root_cause",
+                    "reproduction_steps", "remediation_guidance"):
+            assert data[key] and key in data["derived_fields"]
+        if rule in RULES:
+            assert data["technical_impact"] == RULES[rule].impact
+        assert record.technical_impact is None
+    new = await client.post("/api/v1/findings", json={
+        "assessment_id": aid, "title": "New review category", "technical_impact": "Reviewer input",
+        "reproduction_steps": "Analyst notes", "vulnerability_type": "Other",
+    })
+    assert new.status_code == 201
+    data = new.json()
+    assert data["technical_impact"] == "Reviewer input"
+    assert data["reproduction_steps"] == "Analyst notes"
+    assert data["business_impact"] is None
+    assert data["cvss_score"] is None and data["cvss_vector"] is None
+    assert data["root_cause"] and data["remediation_guidance"]

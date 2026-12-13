@@ -14,6 +14,9 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 
+from backend.api.schemas.finding_schemas import FindingResponse
+from backend.core.finding_normalizer import _sanitize_text
+from backend.api.display import display_location
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -105,6 +108,10 @@ class ReportFinding:
     validation_notes: str
     retest_status: str
     discovered_by: str | None
+    affected_asset: str | None = None
+    category: str | None = None
+    severity_rationale: str = ""
+    derived_fields: list[str] = field(default_factory=list)
     evidence_items: list[dict] = field(default_factory=list)
     references: list[str] = field(default_factory=list)
 
@@ -197,8 +204,9 @@ async def build_report_data(
         evidence_by_finding.setdefault(ev.finding_id, []).append({
             "id": ev.id,
             "type": ev.evidence_type,
-            "description": ev.description or "",
-            "content": ev.content,
+            "description": _sanitize_text(ev.description or ""),
+            "content": _sanitize_text(ev.content) if ev.content else None,
+            "file_hash": ev.file_hash,
             "file_path": ev.file_path,
             "sanitized": ev.sanitized,
         })
@@ -208,16 +216,21 @@ async def build_report_data(
     finding_counts: dict[str, int] = {
         "critical": 0, "high": 0, "medium": 0, "low": 0, "informational": 0
     }
-    for f in raw_findings:
+    for stored in raw_findings:
+        f = FindingResponse.model_validate(stored)
         finding_counts[f.severity] = finding_counts.get(f.severity, 0) + 1
         report_findings.append(ReportFinding(
+            derived_fields=f.derived_fields,
+            affected_asset=display_location(f.affected_asset),
+            category=f.vulnerability_type,
+            severity_rationale=f.severity_rationale or "",
             finding_code=f.finding_code,
             title=f.title,
             severity=f.severity,
             validation_status=f.validation_status,
             confidence=f.confidence,
             description=f.description or PLACEHOLDER,
-            affected_endpoint=f.affected_endpoint or "—",
+            affected_endpoint=display_location(f.affected_endpoint) or "—",
             affected_parameter=f.affected_parameter,
             owasp_mappings=f.owasp_mappings or [],
             cwe_ids=f.cwe_ids or [],

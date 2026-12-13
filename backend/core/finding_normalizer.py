@@ -46,9 +46,8 @@ _SECRET_PATTERNS = [
     # access_token / refresh_token
     re.compile(r'(?i)(access[_-]?token|refresh[_-]?token)\s*[:=]\s*\S+'),
     # Cookie header
-    re.compile(r'(?im)^cookie\s*:\s*.+$'),
-    # Set-Cookie header
-    re.compile(r'(?im)^set-cookie\s*:\s*.+$'),
+    re.compile(r'(?im)\b(?:set-)?cookie[ \t]*:[^\r\n]*'),
+    re.compile(r"(?i)\b(?:PHPSESSID|JSESSIONID|sessionid)\s*=\s*[^;\s,]+"),
     # JWT-shaped tokens (3 base64 segments separated by dots, minimum realistic length)
     re.compile(r'[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{6,}\.[A-Za-z0-9_-]{10,}'),
 ]

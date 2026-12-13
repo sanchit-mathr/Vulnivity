@@ -340,6 +340,7 @@ class Finding(Base):
     severity: Mapped[str] = mapped_column(
         Enum(Severity), default=Severity.INFORMATIONAL, nullable=False
     )
+    severity_rationale: Mapped[str | None] = mapped_column(Text, nullable=True)
     cvss_version: Mapped[str | None] = mapped_column(String(10), nullable=True)
     cvss_score: Mapped[float | None] = mapped_column(Float, nullable=True)
     cvss_vector: Mapped[str | None] = mapped_column(String(512), nullable=True)

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { apiDate, api, downloadFile } from '../services/api'
+import { apiDate, api, downloadFile, evidenceImage } from '../services/api'
 
 interface Evidence {
   id: string
@@ -14,6 +14,27 @@ interface Evidence {
 
 function filename(item: Evidence) {
   return item.file_path?.split(/[\\/]/).pop() || 'note.txt'
+}
+
+function Screenshot({ id }: { id: string }) {
+  const [url, setUrl] = useState('')
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    let active = true
+    let objectUrl = ''
+    evidenceImage(id).then(value => {
+      if (!active) return URL.revokeObjectURL(value)
+      objectUrl = value
+      setUrl(value)
+    }).catch(() => { if (active) setFailed(true) })
+    return () => {
+      active = false
+      if (objectUrl) URL.revokeObjectURL(objectUrl)
+    }
+  }, [id])
+  if (failed) return <p role="alert">Screenshot preview unavailable.</p>
+  return url ? <img src={url} alt="Evidence screenshot" className="max-h-96 max-w-full object-contain"
+    onError={() => setFailed(true)} /> : <p>Loading screenshot...</p>
 }
 
 export default function EvidencePanel({ findingId }: { findingId: string }) {
@@ -82,6 +103,7 @@ export default function EvidencePanel({ findingId }: { findingId: string }) {
             <p className="mt-1 break-all">Evidence ID {item.id}</p>
             <p className="break-all">SHA-256 {item.file_hash || 'not recorded'}</p>
           </details>
+          {item.evidence_type === 'screenshot' && <Screenshot id={item.id} />}
           {item.content && <pre className="whitespace-pre-wrap break-all max-h-48 overflow-auto text-xs">{item.content}</pre>}
         </article>
       ))}

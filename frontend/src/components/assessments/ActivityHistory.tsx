@@ -72,6 +72,8 @@ export default function ActivityHistory({ id, connection, running, progress }: P
   }
 
   const rows = [...(page?.items ?? [])].reverse()
+  const skipped = rows.filter(row => row.details?.status === 'skipped' || row.event_type.startsWith('phase_skipped_'))
+  const warnings = rows.filter(row => ['warning', 'error', 'critical'].includes(row.severity))
   return (
     <section className="card space-y-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -86,6 +88,12 @@ export default function ActivityHistory({ id, connection, running, progress }: P
         {quiet && ' / No new events for at least 30 seconds'}
         {(!following || before) && seen !== signature && ' / New activity available'}
       </p>
+      {!!(skipped.length || warnings.length) && (
+        <div className="rounded border border-amber-700 p-3 text-sm text-amber-200" role="status">
+          <p>Current page / Warnings and errors: {warnings.length} / Skipped events: {skipped.length}</p>
+          {skipped.map(row => <p key={row.id}>{row.message}</p>)}
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
         <select className="input w-auto text-sm" aria-label="Activity level" value={filters.severity}
           onChange={e => change('severity', e.target.value)}>
@@ -120,11 +128,12 @@ export default function ActivityHistory({ id, connection, running, progress }: P
                 <span>{row.severity}</span>
                 <button className="text-accent" title="Filter by event type"
                   onClick={() => change('event_type', row.event_type)}>{row.event_type}</button>
-                {row.phase} {row.tool}
-                {row.details?.status}
-                {row.details?.duration_seconds != null && row.details.duration_seconds.toFixed(2) + ' s'}
-                {row.details?.exit_code != null && 'exit ' + row.details.exit_code}
-                {row.details?.result_count != null && row.details.result_count + ' results'}
+                {row.phase && <span>{row.phase.replace(/_/g, ' ')}</span>}
+                {row.tool && <span>{row.tool}</span>}
+                {row.details?.status && <span>{row.details.status}</span>}
+                {row.details?.duration_seconds != null && <span>{row.details.duration_seconds.toFixed(2) + ' s'}</span>}
+                {row.details?.exit_code != null && <span>{'exit ' + row.details.exit_code}</span>}
+                {row.details?.result_count != null && <span>{row.details.result_count + ' results'}</span>}
               </div>
               <p className="mt-1">{row.message}</p>
             </div>
