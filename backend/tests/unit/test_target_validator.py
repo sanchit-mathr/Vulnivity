@@ -1,5 +1,7 @@
 """Unit tests for TargetValidator."""
 
+import socket
+
 import pytest
 from backend.core.target_validator import TargetValidator
 
@@ -10,11 +12,11 @@ def validator():
 
 
 class TestScheme:
-    def test_accepts_https(self, validator):
+    def test_accepts_https(self, validator, public_dns):
         result = validator.validate("https://example.com/")
         assert result.valid, result.errors
 
-    def test_accepts_http(self, validator):
+    def test_accepts_http(self, validator, public_dns):
         result = validator.validate("http://example.com/")
         assert result.valid, result.errors
 
@@ -33,6 +35,16 @@ class TestScheme:
 
 
 class TestHostname:
+    def test_dns_failure_blocks_validation(self, validator, monkeypatch):
+        def unavailable(host, port):
+            raise socket.gaierror("offline")
+
+        monkeypatch.setattr(socket, "getaddrinfo", unavailable)
+        result = validator.validate("https://example.com/")
+        assert not result.valid
+        assert any("DNS" in error for error in result.errors)
+
+
     def test_missing_hostname(self, validator):
         # urlparse("https://") gives empty hostname
         result = validator.validate("https://")

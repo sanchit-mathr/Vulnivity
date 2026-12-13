@@ -81,7 +81,7 @@ async def test_delete_scope_entry(client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_scope_validate_endpoint_in_scope(client: AsyncClient):
+async def test_scope_validate_endpoint_in_scope(client: AsyncClient, public_dns):
     create_resp = await client.post("/api/v1/assessments", json={
         "name": "Validate In Scope",
         "organization": "Test Org",
@@ -104,7 +104,7 @@ async def test_scope_validate_endpoint_in_scope(client: AsyncClient):
 
 
 @pytest.mark.asyncio
-async def test_scope_validate_endpoint_out_of_scope(client: AsyncClient):
+async def test_scope_validate_endpoint_out_of_scope(client: AsyncClient, public_dns):
     create_resp = await client.post("/api/v1/assessments", json={
         "name": "Validate Out Of Scope",
         "organization": "Test Org",
