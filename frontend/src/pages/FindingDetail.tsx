@@ -1,11 +1,44 @@
 import { useEffect, useState } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { Save, ArrowLeft } from 'lucide-react'
+import { api, apiDate } from '../services/api'
 import { findingService } from '../services/findingService'
 import type { Finding, ValidationStatus, RemediationStatus, RetestStatus } from '../types'
 import EvidencePanel from '../components/EvidencePanel'
 import SeverityBadge from '../components/common/SeverityBadge'
 import LoadingSpinner from '../components/common/LoadingSpinner'
+
+type ReviewEntry = { id: string; timestamp: string; message: string }
+
+function ReviewHistory({ finding }: { finding: Finding }) {
+  const [history, setHistory] = useState<{ items: ReviewEntry[]; has_more: boolean } | null>(null)
+  const [revision, setRevision] = useState(0)
+  const [failed, setFailed] = useState(false)
+  const [skip, setSkip] = useState(0)
+  useEffect(() => {
+    let active = true
+    setFailed(false)
+    setHistory(null)
+    const params = new URLSearchParams({ finding_id: finding.id, skip: String(skip), limit: '10' })
+    api.get<{ items: ReviewEntry[]; has_more: boolean }>(
+      '/assessments/' + finding.assessment_id + '/activity?' + params,
+    ).then(page => { if (active) setHistory(page) }).catch(() => { if (active) setFailed(true) })
+    return () => { active = false }
+  }, [finding, revision, skip])
+  return <section className="card space-y-2">
+    <div className="flex justify-between">
+      <h2 className="text-sm font-semibold text-gray-300 uppercase">Review history</h2>
+      <button className="text-sm text-accent" onClick={() => { setSkip(0); setRevision(n => n + 1) }}>Refresh</button>
+    </div>
+    {failed ? <p role="alert">Review history unavailable.</p> : !history ? <p>Loading history…</p>
+      : !history.items.length ? <p>No linked review events on this page. Earlier edits may lack a finding reference.</p>
+      : history.items.map(row => <p key={row.id} className="text-sm">
+        <time className="text-gray-400">{apiDate(row.timestamp).toLocaleString()}</time> · {row.message}
+      </p>)}
+    {skip > 0 && <button className="btn-secondary" onClick={() => setSkip(skip - 10)}>Newer</button>}
+    {history?.has_more && <button className="btn-secondary" onClick={() => setSkip(skip + 10)}>Older</button>}
+  </section>
+}
 
 const VALIDATION_OPTIONS: ValidationStatus[] = [
   'potential', 'under_investigation', 'confirmed',
@@ -354,6 +387,7 @@ export default function FindingDetail() {
         <Field label="Affected asset">{finding.affected_asset || 'Unspecified'}</Field>
       </div>
       <EvidencePanel key={finding.id} findingId={finding.id} />
+      <ReviewHistory key={finding.id} finding={finding} />
 
       <div className="card space-y-3">
         <h2 className="text-sm font-semibold text-gray-300 uppercase tracking-wide">Mappings and references</h2>

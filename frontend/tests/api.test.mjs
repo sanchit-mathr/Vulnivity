@@ -41,3 +41,40 @@ test('stored UTC and explicit time zones represent the same instant', () => {
   assert.equal(apiDate('2026-12-13T10:00:00').toISOString(), '2026-12-13T10:00:00.000Z')
   assert.equal(apiDate('2026-12-13T15:30:00+05:30').toISOString(), '2026-12-13T10:00:00.000Z')
 })
+
+test('API errors retain code, field message and request ID', async () => {
+  globalThis.fetch = async () => Response.json({
+    error_code: 'REPORTS-422', detail: [{ msg: 'Invalid format' }], request_id: 'req-1',
+  }, { status: 422 })
+  await assert.rejects(api.post('/reports', {}), err =>
+    err.code === 'REPORTS-422' && err.requestId === 'req-1' && err.message.includes('Invalid format'))
+})
+
+test('transport failures and invalid response bodies get client codes', async () => {
+  globalThis.fetch = async () => { throw new TypeError('PRIVATE_MARKER') }
+  await assert.rejects(api.get('/settings'), err =>
+    err.code === 'CLIENT-NETWORK' && !err.message.includes('PRIVATE_MARKER'))
+  globalThis.fetch = async () => new Response('not JSON', { headers: { 'X-Request-ID': 'req-2' } })
+  await assert.rejects(api.get('/settings'), err =>
+    err.code === 'CLIENT-RESPONSE' && err.requestId === 'req-2')
+})
+
+test('sign in sends form data without a stale bearer token and keeps authentication errors', async () => {
+  globalThis.fetch = async (url, init) => {
+    assert.equal(init.headers.Authorization, undefined)
+    assert.ok(init.body instanceof URLSearchParams)
+    return Response.json({ error_code: 'AUTH-401', detail: 'Sign in failed' }, { status: 401 })
+  }
+  await assert.rejects(api.post('/auth/token', new URLSearchParams()), err => err.code === 'AUTH-401')
+})
+
+test('download failures carry the global diagnostic event', async () => {
+  let received
+  globalThis.window = new EventTarget()
+  window.addEventListener('vulnivity-error', e => { received = e.detail })
+  globalThis.fetch = async () => new Response('Bad Gateway', {
+    status: 502, headers: { 'X-Request-ID': 'req-3' },
+  })
+  await assert.rejects(downloadFile('/reports/missing', 'missing.pdf'), err =>
+    err.code === 'HTTP-502' && err === received && err.requestId === 'req-3')
+})

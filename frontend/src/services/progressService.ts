@@ -9,6 +9,19 @@ export interface JobDetail {
   started_at: string | null
   completed_at: string | null
   duration_seconds: number | null
+  result_summary?: string | null
+  operations?: Array<{
+    tool: string
+    status: string
+    error_code: string | null
+    reason: string | null
+    exit_code: number | null
+    result_count?: number | null
+    parsed_count?: number | null
+    accepted_count?: number | null
+    saved_count?: number | null
+  }>
+  error_code?: string | null
   error: string | null
 }
 
@@ -101,14 +114,19 @@ export const progressService = {
           ws.close()
         }
       }
-      ws.onclose = () => {
+      ws.onclose = event => {
         if (stopped || generation !== version) return
         clearTimeout(watchdog)
-        connection('Reconnecting')
+        if (event?.code === 4404) {
+          connection('WS-4404 — Assessment not found')
+          stop()
+          return
+        }
+        connection(event?.code ? 'WS-' + event.code + ' — Progress disconnected. Retrying' : 'Reconnecting')
         progressService.get(id).then(snapshot => {
           if (generation === version) deliver(snapshot)
         }).catch(() => {
-          if (!stopped && generation === version) connection('Offline - retrying')
+          if (!stopped && generation === version) connection('WS-OFFLINE — Progress offline. Retrying')
         })
         retry = setTimeout(connect, delay)
         delay = Math.min(delay * 2, 15000)

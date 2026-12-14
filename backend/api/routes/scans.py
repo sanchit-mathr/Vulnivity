@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.core.event_manager import EventManager, public_message
+from backend.core.event_manager import EventManager, job_error_code, public_message, public_operations
 from backend.core.job_manager import get_job_manager
 from backend.core.scope_manager import ScopeManager
 from backend.core.orchestrator import AssessmentOrchestrator
@@ -86,11 +86,32 @@ async def start_scan(
         db_session_factory=AsyncSessionLocal,
         orchestrator_job_id=job_id,
     )
-    accepted = await jm.submit(job_id, orchestrator.run())
+    # The worker uses a separate session. Make the claim and job visible first.
+    job.status = JobStatus.RUNNING
+    job.started_at = datetime.now(timezone.utc)
+    await db.commit()
+    worker = orchestrator.run()
+    try:
+        accepted = await jm.submit(job_id, worker)
+    except Exception:
+        worker.close()
+        job.status = JobStatus.FAILED
+        job.completed_at = datetime.now(timezone.utc)
+        job.configuration_snapshot = {**(job.configuration_snapshot or {}), "error_code": "JOB-SUBMIT"}
+        job.error_message = "Job submission failed"
+        assessment.status = AssessmentStatus.FAILED
+        assessment.completed_at = job.completed_at
+        await db.commit()
+        raise
 
     if not accepted:
-        # Concurrency limit hit — roll back status
+        worker.close()
+        job.status = JobStatus.FAILED
+        job.completed_at = datetime.now(timezone.utc)
+        job.configuration_snapshot = {**(job.configuration_snapshot or {}), "error_code": "JOB-CAPACITY"}
+        job.error_message = "Submission rejected by concurrency limit"
         await repo.update(assessment_id, {"status": AssessmentStatus.PENDING})
+        await db.commit()
         raise HTTPException(
             status_code=503,
             detail=(
@@ -98,14 +119,6 @@ async def start_scan(
                 "Try again shortly."
             ),
         )
-
-    # Update orchestrator job to running
-    result = await db.execute(select(ScanJob).where(ScanJob.id == job_id))
-    orchestrator_job = result.scalar_one_or_none()
-    if orchestrator_job:
-        orchestrator_job.status = JobStatus.RUNNING
-        orchestrator_job.started_at = datetime.now(timezone.utc)
-    await db.flush()
 
     logger.info(
         "Scan started for assessment %s (job=%s)",
@@ -141,6 +154,9 @@ async def list_scan_jobs(
                 "started_at": j.started_at,
                 "completed_at": j.completed_at,
                 "duration_seconds": j.duration_seconds,
+                "exit_code": j.exit_code,
+                "error_code": job_error_code(j),
+                "operations": public_operations(j),
                 "error_message": public_message(j.error_message) if j.error_message else None,
             }
             for j in jobs
@@ -164,6 +180,8 @@ async def get_scan_job(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
         "completed_at": job.completed_at,
         "duration_seconds": job.duration_seconds,
         "exit_code": job.exit_code,
+        "error_code": job_error_code(job),
+        "operations": public_operations(job),
         "error_message": public_message(job.error_message) if job.error_message else None,
         "configuration_snapshot": {
             key: value for key, value in (job.configuration_snapshot or {}).items()
@@ -203,6 +221,8 @@ async def cancel_scan(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
         raise HTTPException(409, "Execution already ended. Refresh to see the result.")
     now = datetime.now(timezone.utc)
     job.status = JobStatus.CANCELED
+    job.configuration_snapshot = {**(job.configuration_snapshot or {}), "error_code": "JOB-CANCELED"}
+    job.error_message = "Canceled by user"
     job.completed_at = now
     if job.started_at:
         start = job.started_at

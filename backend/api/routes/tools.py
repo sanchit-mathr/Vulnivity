@@ -63,8 +63,8 @@ async def get_nuclei_selection(db=Depends(get_db)) -> dict[str, Any]:
     if row and row.value:
         try:
             enabled = json.loads(row.value)
-        except Exception:
-            enabled = _NUCLEI_TEMPLATE_CATEGORIES
+        except (TypeError, ValueError):
+            raise HTTPException(500, "Saved tool preferences could not be read.") from None
     else:
         enabled = _NUCLEI_TEMPLATE_CATEGORIES
 

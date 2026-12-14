@@ -44,6 +44,7 @@ class ToolAvailability:
     executable_path: str | None = None
     error: str | None = None
     platform_notes: str | None = None
+    error_code: str | None = None
 
 
 class BaseScannerAdapter(ABC):

@@ -208,7 +208,7 @@ function Inventory({ id }: { id: string }) {
       {/* Endpoints */}
       {activeTab === 'endpoints' && (
         endpoints.length === 0
-          ? <EmptyState icon={Globe} title="No saved endpoints" description="No records saved for this assessment." />
+          ? <EmptyState icon={Globe} title="No saved endpoints" description="An empty inventory does not establish coverage. Check the assessment history for recorded source outcomes." />
           : (
             <div className="card p-0 overflow-hidden">
               <table className="w-full text-sm">

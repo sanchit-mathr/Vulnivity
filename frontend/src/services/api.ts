@@ -11,8 +11,13 @@ export class ApiError extends Error {
   constructor(
     public status: number,
     public detail: string,
+    public code = 'HTTP-' + status,
+    public requestId?: string,
   ) {
-    super(detail)
+    super(code + ' — ' + detail)
+    if (typeof window !== 'undefined' && window.dispatchEvent) {
+      window.dispatchEvent(new CustomEvent('vulnivity-error', { detail: this }))
+    }
     this.name = 'ApiError'
   }
 }
@@ -31,60 +36,78 @@ async function send(
     Accept: '*/*',
   }
   const token = getToken()
-  if (token) {
+  const login = path === '/auth/token'
+  if (token && !login) {
     headers['Authorization'] = `Bearer ${token}`
   }
 
   const init: RequestInit = { method, headers }
-  if (body instanceof FormData) {
+  if (body instanceof FormData || body instanceof URLSearchParams) {
     init.body = body
   } else if (body !== undefined) {
     headers['Content-Type'] = 'application/json'
     init.body = JSON.stringify(body)
   }
 
-  const response = await fetch(url, init)
-
-  if (response.status === 401) {
-    // Clear stale token and reload to show login page
-    localStorage.removeItem(TOKEN_KEY)
-    window.location.reload()
-    throw new ApiError(401, 'Session expired. Please log in again.')
+  let response: Response
+  try {
+    response = await fetch(url, init)
+  } catch {
+    throw new ApiError(0, 'Cannot reach the local application. Check the connection.', 'CLIENT-NETWORK')
   }
 
   if (!response.ok) {
-    let detail = `HTTP ${response.status}`
+    let detail = 'Request failed (HTTP ' + response.status + ').'
+    let code = response.headers.get('X-Error-Code') || 'HTTP-' + response.status
+    let requestId = response.headers.get('X-Request-ID') || undefined
     try {
       const json = await response.json()
+      if (typeof json.error_code === 'string') code = json.error_code
+      if (typeof json.request_id === 'string') requestId = json.request_id
       if (typeof json.detail === 'string') detail = json.detail
       else if (Array.isArray(json.detail)) {
         detail = json.detail.map((issue: { msg: string }) => issue.msg).join(', ') || detail
       }
     } catch {
-      // ignore parse error
+      // Non-JSON proxy failures still carry the HTTP status.
     }
-    throw new ApiError(response.status, detail)
+    if (response.status === 401 && !login) {
+      localStorage.removeItem(TOKEN_KEY)
+      window.dispatchEvent(new Event('vulnivity-session-expired'))
+      detail = 'Session expired. Please sign in again.'
+    }
+    throw new ApiError(response.status, detail, code, requestId)
   }
 
   return response
 }
 
+async function readBlob(response: Response) {
+  try {
+    return await response.blob()
+  } catch {
+    throw new ApiError(response.status, 'File transfer interrupted.', 'CLIENT-DOWNLOAD',
+      response.headers.get('X-Request-ID') || undefined)
+  }
+}
+
 export async function evidenceImage(id: string) {
   const response = await send('GET', '/evidence/' + id + '/download')
-  const blob = await response.blob()
+  const blob = await readBlob(response)
   const header = new Uint8Array(await blob.slice(0, 12).arrayBuffer())
   const magic = String.fromCharCode(...header)
   const type = magic.startsWith('\x89PNG\r\n\x1a\n') ? 'image/png'
     : magic.startsWith('\xff\xd8\xff') ? 'image/jpeg'
     : /^GIF8[79]a/.test(magic) ? 'image/gif'
     : magic.startsWith('RIFF') && magic.slice(8) === 'WEBP' ? 'image/webp' : ''
-  if (!type) throw new Error('Unsupported screenshot format.')
+  if (!type) throw new ApiError(0, 'Unsupported screenshot format.', 'CLIENT-IMAGE',
+    response.headers.get('X-Request-ID') || undefined)
   return URL.createObjectURL(blob.slice(0, blob.size, type))
 }
 
 export async function downloadFile(path: string, name: string) {
   const response = await send('GET', path)
-  const url = URL.createObjectURL(await response.blob())
+  const url = URL.createObjectURL(await readBlob(response))
   const link = document.createElement('a')
   link.href = url
   link.download = name
@@ -98,7 +121,12 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
     return undefined as T
   }
 
-  return response.json() as Promise<T>
+  try {
+    return await response.json() as T
+  } catch {
+    throw new ApiError(response.status, 'Invalid response from the application.', 'CLIENT-RESPONSE',
+      response.headers.get('X-Request-ID') || undefined)
+  }
 }
 
 export const api = {

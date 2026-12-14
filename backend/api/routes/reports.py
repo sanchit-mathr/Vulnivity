@@ -68,7 +68,7 @@ async def create_report(
         raise HTTPException(status_code=422, detail=str(exc))
     except Exception as exc:
         await db.commit()  # commit the FAILED status update
-        logger.error("Report generation error: %s", exc, exc_info=True)
+        logger.error("code=REPORTS-500 operation=generation exception=%s", type(exc).__name__)
         raise HTTPException(
             status_code=500,
             detail="Report generation failed. Review server diagnostics.",
@@ -185,7 +185,7 @@ async def regenerate_report(
         raise HTTPException(status_code=422, detail=str(exc))
     except Exception as exc:
         await db.commit()
-        logger.error("Report regeneration error: %s", exc, exc_info=True)
+        logger.error("code=REPORTS-500 operation=regeneration exception=%s", type(exc).__name__)
         raise HTTPException(
             status_code=500,
             detail="Report regeneration failed. Review server diagnostics.",

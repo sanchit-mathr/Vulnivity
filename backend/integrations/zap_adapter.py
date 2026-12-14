@@ -19,6 +19,8 @@ from __future__ import annotations
 
 import logging
 import os
+from pathlib import Path
+import re
 import subprocess
 import time
 from typing import Any
@@ -73,8 +75,20 @@ class ZapAdapter(BaseScannerAdapter):
         cfg = _get_config()
         return int(getattr(cfg, "ZAP_PORT", 8080)) if cfg else 8080
 
+    def endpoint_conflict(self) -> str | None:
+        """Fail closed if the configured destination may be our own API."""
+        cfg = _get_config()
+        if cfg is None or not 1 <= self._api_port <= 65535:
+            return "Invalid local API configuration"
+        if self._api_port == cfg.app_port:
+            return "Vulnivity and ZAP have the same configured port. API requests blocked."
+        return None
+
     @property
     def _base_url(self) -> str:
+        conflict = self.endpoint_conflict()
+        if conflict:
+            raise RuntimeError(conflict)
         return f"http://127.0.0.1:{self._api_port}"
 
     @property
@@ -101,22 +115,167 @@ class ZapAdapter(BaseScannerAdapter):
     # Availability check
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def parse_manual_report(payload: bytes, scope) -> list:
+        """Parse a ZAP traditional JSON export offline. Keep only review fields."""
+        import hashlib
+        import json
+        from urllib.parse import urlsplit
+        from backend.core.finding_normalizer import NormalizedFinding, _sanitize_text
+
+        def clean(value, limit=8192):
+            if not isinstance(value, str) or len(value) > limit:
+                raise ValueError("Invalid text")
+            return _sanitize_text(value).replace("<", "‹").replace(">", "›").strip()
+
+        def items(obj, key):
+            if not isinstance(obj, dict) or not isinstance(obj.get(key), list):
+                raise ValueError("Invalid collection")
+            return obj[key]
+
+        report = json.loads(payload.decode("utf-8-sig"))
+        digest = hashlib.sha256(payload).hexdigest()
+        observations = {}
+        instance_count = 0
+        risks = {"0": "informational", "1": "low", "2": "medium", "3": "high"}
+        levels = {"0": "false_positive", "1": "low", "2": "medium", "3": "high", "4": "confirmed"}
+        for site in items(report, "site"):
+            for alert in items(site, "alerts"):
+                if not isinstance(alert, dict):
+                    raise ValueError("Invalid alert")
+                title = clean(alert.get("alert") or alert.get("name"), 255)
+                plugin = str(alert.get("pluginid", ""))
+                risk = risks.get(str(alert.get("riskcode")))
+                level = levels.get(str(alert.get("confidence")))
+                instances = items(alert, "instances")
+                if not title or not re.fullmatch(r"[0-9]{1,12}", plugin) or not risk or not level or not instances:
+                    raise ValueError("Incomplete alert")
+                instance_count += len(instances)
+                if instance_count > 2000:
+                    raise ValueError("Too many instances")
+                for instance in instances:
+                    if not isinstance(instance, dict):
+                        raise ValueError("Invalid instance")
+                    uri = instance.get("uri")
+                    if not isinstance(uri, str) or len(uri) > 2048:
+                        raise ValueError("Invalid location")
+                    url = urlsplit(uri)
+                    if (url.scheme not in {"http", "https"} or not url.hostname
+                            or url.username is not None or url.port == 0):
+                        raise ValueError("Invalid location")
+                    endpoint = url._replace(query="", fragment="").geturl()
+                    if not scope.is_in_scope(endpoint):
+                        raise ValueError("Outside assessment scope")
+                    endpoint = clean(endpoint, 2048)
+                    key = (title, endpoint)
+                    evidence = clean(instance.get("evidence", ""))
+                    param = clean(instance.get("param", ""), 255)
+                    if key not in observations:
+                        observations[key] = NormalizedFinding(
+                            rule_id=f"zap.{plugin}", title=title, severity=risk,
+                            confidence=level, affected_url=endpoint, affected_parameter=param or None,
+                            description=clean(alert.get("desc", "")), remediation=clean(alert.get("solution", "")),
+                            evidence="", discovered_by="zap", evidence_source="manual_import",
+                            scanner_raw={"source": "manual_import", "report_sha256": digest,
+                                         "instances": []},
+                        )
+                    record = observations[key]
+                    if record.rule_id != f"zap.{plugin}" or record.severity != risk or record.confidence != level:
+                        raise ValueError("Ambiguous duplicate")
+                    record.scanner_raw["instances"].append({"parameter": param, "evidence": evidence})
+                    if evidence:
+                        record.evidence += ("\n" if record.evidence else "") + evidence
+                    if len(observations) > 500 or len(record.evidence) > 65536:
+                        raise ValueError("Import too large")
+        return list(observations.values())
+
+    def installation_status(self) -> dict[str, Any]:
+        """Read-only inventory. Never populate execution caches or contact a service."""
+        configured = self._zap_exe.strip().strip('"').rstrip("\\/")
+        conflict = self.endpoint_conflict()
+        result = dict(installation="not_installed", readable=False, version=None,
+                      endpoint_error=conflict,
+                      endpoint="configuration_invalid" if conflict else "not_checked",
+                      runtime="not_checked", connectivity="not_checked",
+                      assessment="unverified", executable="", error="No local launcher found")
+        if self._zap_exe:
+            path = Path(configured)
+            if (not path.is_absolute() or path.name.lower() not in
+                    {"zap.exe", "zap.bat", "zap.sh", "zap", "zaproxy"}
+                    or configured.startswith(("\\\\", "//"))):
+                return dict(result, installation="configuration_invalid",
+                            error="Expected an absolute local ZAP launcher path")
+            candidates = [path]
+        else:
+            candidates = []
+            if os.name == "nt":
+                root = Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / "ZAP" / "Zed Attack Proxy"
+                candidates.extend([root / "ZAP.exe", root / "zap.bat"])
+            resolved = self._resolve_executable()
+            if resolved:
+                candidates.append(Path(resolved))
+
+        for path in candidates:
+            try:
+                with path.open("rb") as stream:
+                    if not stream.read(1):
+                        raise OSError("Empty file")
+            except FileNotFoundError:
+                continue
+            except OSError:
+                return dict(result, installation="configuration_invalid",
+                            error="Local launcher is unreadable or empty")
+            versions = set()
+            try:
+                for item in path.parent.glob("zap-*.jar"):
+                    match = re.fullmatch(r"zap-(\d+\.\d+\.\d+)\.jar", item.name)
+                    if match and item.is_file():
+                        versions.add(match[1])
+            except OSError:
+                versions.clear()
+            return dict(result, installation="installed", readable=True,
+                        executable=str(path), error=None,
+                        version=next(iter(versions)) if len(versions) == 1 else None)
+        if self._zap_exe:
+            return dict(result, installation="configuration_invalid",
+                        error="Configured launcher not found")
+        return result
+
+    def inventory_diagnostic(self) -> dict[str, Any]:
+        """Explain differences between inventory and the job check without a service request."""
+        inventory = self.installation_status()
+        if inventory["endpoint_error"]:
+            code, reason = "ZAP-CONFIG-001", inventory["endpoint_error"]
+        elif inventory["installation"] == "configuration_invalid":
+            code, reason = "ZAP-CONFIG-002", inventory["error"]
+        elif inventory["installation"] != "installed":
+            code = "ZAP-DISCOVERY-001"
+            reason = "The backend found no readable ZAP launcher in its checked locations."
+        elif not self._resolve_executable():
+            code = "ZAP-DISCOVERY-002"
+            reason = "ZAP is installed, but the assessment check could not identify its launcher."
+        else:
+            code, reason = None, None
+        return dict(inventory, error_code=code, error=reason)
+
     def check_availability(self) -> ToolAvailability:
         """
         Check ZAP exe exists and optionally query version via REST API.
         available=True if the exe file exists (daemon may not be running).
         """
+        conflict = self.endpoint_conflict()
+        if conflict:
+            return ToolAvailability(available=False, error=conflict, error_code="ZAP-CONFIG-001")
         if self._cached_availability is not None:
             return self._cached_availability
 
         exe = self._resolve_executable()
         if exe is None:
+            inventory = self.inventory_diagnostic()
             result = ToolAvailability(
-                available=False,
-                error=f"ZAP executable not found at configured path: {self._zap_exe}",
+                available=False, error_code=inventory["error_code"], error=inventory["error"],
                 platform_notes=self.PLATFORM_NOTES,
             )
-            self._cached_availability = result
             return result
 
         # Exe exists — check if daemon is reachable for version info
@@ -164,6 +323,9 @@ class ZapAdapter(BaseScannerAdapter):
         Raises RuntimeError if ZAP does not start within timeout seconds.
         No shell=True.
         """
+        conflict = self.endpoint_conflict()
+        if conflict:
+            raise RuntimeError(conflict)
         exe = self._resolve_executable()
         if exe is None:
             raise RuntimeError(f"ZAP executable not found: {self._zap_exe}")

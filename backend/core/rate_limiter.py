@@ -16,6 +16,7 @@ import time
 from collections import defaultdict, deque
 
 from starlette.middleware.base import BaseHTTPMiddleware
+from backend.core.logging_config import request_id
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp
@@ -70,7 +71,9 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
                 )
                 return JSONResponse(
                     status_code=429,
+                    headers={"X-Error-Code": "API-429"},
                     content={
+                        "error_code": "API-429", "request_id": request_id.get(),
                         "detail": f"Rate limit exceeded. Max {self._limit} requests "
                                   f"per {self._window} seconds."
                     },

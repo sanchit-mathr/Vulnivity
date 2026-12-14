@@ -35,9 +35,9 @@ The script will:
 
 Open two terminal windows.
 
-**Terminal 1 — Backend (port 8080 — port 8000 may be used by other services):**
+**Terminal 1 — Backend (port 8000 on IPv6 loopback):**
 ```powershell
-.\.venv\Scripts\python.exe scripts\run_local.py --port 8080 --reload
+.\.venv\Scripts\python.exe scripts\run_local.py --port 8000 --reload
 ```
 
 **Terminal 2 — Frontend:**

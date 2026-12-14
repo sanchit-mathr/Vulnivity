@@ -16,6 +16,7 @@ from typing import Any
 
 from backend.api.schemas.finding_schemas import FindingResponse
 from backend.core.finding_normalizer import _sanitize_text
+from backend.core.event_manager import job_error_code, mapping_summary, public_message
 from backend.api.display import display_location
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -47,26 +48,43 @@ def _derive_tools_used(scan_jobs: list) -> list[dict]:
     omit tools without recorded execution.
     """
     tools: list[dict] = []
-    seen: set[str] = set()
 
     for job in scan_jobs:
         snap = job.configuration_snapshot or {}
 
         # Use fine-grained scanner records when available (set by orchestrator)
         if "scanner_records" in snap:
-            for rec in snap["scanner_records"]:
+            for rec in snap["scanner_records"] or []:
                 scanner_name = rec.get("scanner", "")
-                if scanner_name in seen:
+                if not scanner_name:
                     continue
-                seen.add(scanner_name)
                 tools.append({
                     "name": scanner_name,
                     "purpose": _scanner_purpose(scanner_name),
                     "status": rec.get("state", "unknown"),
-                    "result_count": rec.get("result_count", 0),
+                    "result_count": rec.get("result_count"),
+                    "job_id": job.id,
+                    "exit_code": rec.get("exit_code"),
+                    "reason": rec.get("reason"),
+                    "source": rec.get("source"),
+                    "started_at": rec.get("started_at"),
+                    "completed_at": rec.get("completed_at"),
                     "duration_seconds": rec.get("duration_seconds"),
                 })
-            continue
+        elif job.tool_name:
+            tools.append({
+                "name": job.tool_name,
+                "purpose": _scanner_purpose(job.tool_name),
+                "status": getattr(job.status, "value", job.status),
+                "result_count": None,
+                "job_id": job.id,
+                "exit_code": job.exit_code,
+                "reason": job.error_message,
+                "source": "scan_job",
+                "started_at": job.started_at.isoformat() if job.started_at else None,
+                "completed_at": job.completed_at.isoformat() if job.completed_at else None,
+                "duration_seconds": job.duration_seconds,
+            })
 
     return tools
 
@@ -203,7 +221,7 @@ async def build_report_data(
     for ev in evidence_result.scalars().all():
         evidence_by_finding.setdefault(ev.finding_id, []).append({
             "id": ev.id,
-            "type": ev.evidence_type,
+            "type": getattr(ev.evidence_type, "value", ev.evidence_type),
             "description": _sanitize_text(ev.description or ""),
             "content": _sanitize_text(ev.content) if ev.content else None,
             "file_hash": ev.file_hash,
@@ -227,7 +245,7 @@ async def build_report_data(
             finding_code=f.finding_code,
             title=f.title,
             severity=f.severity,
-            validation_status=f.validation_status,
+            validation_status=getattr(f.validation_status, "value", f.validation_status),
             confidence=f.confidence,
             description=f.description or PLACEHOLDER,
             affected_endpoint=display_location(f.affected_endpoint) or "—",
@@ -244,7 +262,7 @@ async def build_report_data(
             reproduction_steps=f.reproduction_steps or PLACEHOLDER,
             remediation_guidance=f.remediation_guidance or PLACEHOLDER,
             validation_notes=f.validation_notes or "",
-            retest_status=f.retest_status,
+            retest_status=getattr(f.retest_status, "value", f.retest_status),
             discovered_by=f.discovered_by,
             evidence_items=evidence_by_finding.get(f.id, []),
             references=f.references or [],
@@ -284,8 +302,10 @@ async def build_report_data(
             "module": j.module_name.replace("_", " ").title(),
             "tool_name": j.tool_name,
             "status": j.status,
-            "duration": round(j.duration_seconds or 0, 2),
-            "error": j.error_message,
+            "duration": round(j.duration_seconds, 2) if j.duration_seconds is not None else None,
+            "error": public_message(j.error_message) if j.error_message else None,
+            "error_code": job_error_code(j),
+            "result_summary": mapping_summary(j.configuration_snapshot),
             "exit_code": j.exit_code,
         }
         # Include scanner execution records if present in configuration_snapshot
@@ -302,13 +322,15 @@ async def build_report_data(
     )
     coverage = [
         {"category_id": c.category_id, "category_name": c.category_name,
-         "status": c.coverage_status, "standard": c.standard_version}
+         "status": ("unverified" if c.coverage_status == "tested"
+                    and c.testing_method == "automated_scanner" else c.coverage_status),
+         "standard": c.standard_version}
         for c in cov_result.scalars().all()
     ]
 
     # Scope
     scope_entries = [
-        {"type": e.scope_type, "value": e.scope_value, "allowed": e.is_allowed,
+        {"type": getattr(e.scope_type, "value", e.scope_type), "value": e.scope_value, "allowed": e.is_allowed,
          "description": e.description}
         for e in assessment.scope_entries
     ]
@@ -324,8 +346,8 @@ async def build_report_data(
         assessment={"id": assessment.id, "name": assessment.name},
         assessment_code=assessment.assessment_code,
         target_url=assessment.target_url,
-        environment=assessment.environment,
-        scan_profile=assessment.scan_profile,
+        environment=getattr(assessment.environment, "value", assessment.environment),
+        scan_profile=getattr(assessment.scan_profile, "value", assessment.scan_profile),
         started_at=assessment.started_at,
         completed_at=assessment.completed_at,
         scope_entries=scope_entries,

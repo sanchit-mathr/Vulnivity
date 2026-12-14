@@ -11,7 +11,7 @@ from backend.config import settings as env_settings
 logger = logging.getLogger("Vulnivity.core.settings_service")
 
 # Keys considered sensitive — never logged, never returned in bulk reads
-_SENSITIVE_KEYS = frozenset({"secret_key", "nvd_api_key", "ZAP_API_KEY"})
+_SENSITIVE_KEYS = frozenset({"secret_key", "nvd_api_key", "zap_api_key"})
 
 # Mapping from AppSettings key → Settings attribute and type coercion
 _SETTING_MAP: dict[str, tuple[str, type]] = {
@@ -31,7 +31,7 @@ async def get_effective_settings(db: AsyncSession) -> dict[str, Any]:
 
     result = await db.execute(select(AppSettings))
     db_rows = {row.key: row.value for row in result.scalars().all()
-               if row.key not in _SENSITIVE_KEYS}
+               if row.key.casefold() not in _SENSITIVE_KEYS}
 
     effective: dict[str, Any] = {
         "default_scan_profile": env_settings.default_scan_profile,

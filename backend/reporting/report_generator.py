@@ -164,7 +164,7 @@ async def generate_report(
         return report
 
     except Exception as exc:
-        logger.error("Report generation failed for %s: %s", assessment_id, exc, exc_info=True)
+        logger.error("code=REPORTS-500 assessment=%s exception=%s", assessment_id, type(exc).__name__)
         report.status = ReportStatus.FAILED
         report.metadata_ = {
             **(report.metadata_ or {}),

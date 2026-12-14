@@ -9,7 +9,7 @@ from reportlab.lib.units import cm
 from reportlab.platypus import HRFlowable, Paragraph, Spacer, Table, TableStyle
 
 from backend.reporting.report_data import ReportData
-from backend.reporting.templates.owasp_coverage import OWASP_2025_CATEGORIES
+from backend.reporting.templates.owasp_coverage import recorded_categories
 
 ACCENT = colors.HexColor("#E94560")
 HEADER_BG = colors.HexColor("#1A1A2E")
@@ -83,23 +83,20 @@ def build_appendices(data: ReportData) -> list:
     flowables.append(Spacer(1, 10))
 
     # B. OWASP Category Mapping
-    flowables.append(Paragraph("Appendix B — OWASP Top 10:2025 Category Reference", _H2))
+    flowables.append(Paragraph("Appendix B — Recorded OWASP Categories", _H2))
     owasp_rows = [[
         Paragraph("<b>ID</b>", _TABLE_H),
         Paragraph("<b>Category</b>", _TABLE_H),
         Paragraph("<b>Findings</b>", _TABLE_H),
     ]]
-    finding_cats: dict[str, int] = {}
-    for f in data.findings:
-        for mapping in f.owasp_mappings:
-            cat_id = mapping.split(":")[0] + ":" + mapping.split(":")[1] if ":" in mapping else mapping
-            finding_cats[cat_id] = finding_cats.get(cat_id, 0) + 1
-
-    for cat_id, cat_name in OWASP_2025_CATEGORIES:
+    categories, finding_cats = recorded_categories(data)
+    if not categories:
+        owasp_rows.append(["", "No category records available.", ""])
+    for cat_id, cat_name in categories.items():
         count = finding_cats.get(cat_id, 0)
         owasp_rows.append([
-            Paragraph(cat_id, _TABLE_C),
-            Paragraph(cat_name, _TABLE_C),
+            Paragraph(escape(cat_id), _TABLE_C),
+            Paragraph(escape(cat_name), _TABLE_C),
             Paragraph(str(count) if count > 0 else "—", _TABLE_C),
         ])
     owasp_table = Table(owasp_rows, colWidths=[2.5 * cm, 11 * cm, 3.5 * cm])

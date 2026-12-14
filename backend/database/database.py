@@ -57,6 +57,8 @@ async def init_db() -> None:
         # Locate alembic.ini relative to this file: vulnivity/alembic.ini
         alembic_ini = Path(__file__).resolve().parent.parent.parent / "alembic.ini"
         alembic_cfg = Config(str(alembic_ini))
+        # Embedded migrations must preserve the server's logging handlers.
+        alembic_cfg.attributes["preserve_logging"] = True
         alembic_command.upgrade(alembic_cfg, "head")
 
     await asyncio.to_thread(_run_alembic_upgrade)

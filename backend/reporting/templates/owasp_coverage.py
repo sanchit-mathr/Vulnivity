@@ -1,6 +1,7 @@
 """OWASP Top 10 coverage section builder."""
 
 from __future__ import annotations
+from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.styles import ParagraphStyle
@@ -32,19 +33,16 @@ STATUS_COLOURS = {
     "test_failed": colors.HexColor("#F44336"),
 }
 
-# OWASP Top 10:2025 categories (fallback when DB has no coverage data)
-OWASP_2025_CATEGORIES = [
-    ("A01:2025", "Broken Access Control"),
-    ("A02:2025", "Cryptographic Failures"),
-    ("A03:2025", "Injection"),
-    ("A04:2025", "Insecure Design"),
-    ("A05:2025", "Security Misconfiguration"),
-    ("A06:2025", "Vulnerable and Outdated Components"),
-    ("A07:2025", "Identification and Authentication Failures"),
-    ("A08:2025", "Software and Data Integrity Failures"),
-    ("A09:2025", "Security Logging and Monitoring Failures"),
-    ("A10:2025", "Server-Side Request Forgery (SSRF)"),
-]
+def recorded_categories(data: ReportData) -> tuple[dict[str, str], dict[str, int]]:
+    """Keep the stored edition and count a finding once per category."""
+    names = {row["category_id"]: row.get("category_name") or "Unnamed"
+             for row in data.coverage_entries}
+    counts: dict[str, int] = {}
+    for finding in data.findings:
+        for key in {":".join(m.split(":")[:2]) for m in finding.owasp_mappings if m}:
+            names.setdefault(key, "Mapping only")
+            counts[key] = counts.get(key, 0) + 1
+    return dict(sorted(names.items())), counts
 
 
 def _status_label(status: str) -> str:
@@ -66,7 +64,7 @@ def build_owasp_coverage(data: ReportData) -> list:
     flowables.append(Spacer(1, 10))
 
     flowables.append(Paragraph(
-        "The table below summarises the coverage status for each OWASP Top 10:2025 category.",
+        "Only recorded categories are shown. A finding mapping alone cannot establish testing coverage.",
         _BODY,
     ))
 
@@ -75,12 +73,9 @@ def build_owasp_coverage(data: ReportData) -> list:
     for entry in data.coverage_entries:
         cov_lookup[entry["category_id"]] = entry
 
-    # Also map findings to categories
-    finding_cats: dict[str, int] = {}
-    for f in data.findings:
-        for mapping in f.owasp_mappings:
-            cat_id = mapping.split(":")[0] + ":" + mapping.split(":")[1] if ":" in mapping else mapping
-            finding_cats[cat_id] = finding_cats.get(cat_id, 0) + 1
+    categories, finding_cats = recorded_categories(data)
+    if not categories:
+        return flowables + [Paragraph("No category records available.", _TABLE_C)]
 
     rows = [[
         Paragraph("<b>ID</b>", _TABLE_H),
@@ -89,7 +84,7 @@ def build_owasp_coverage(data: ReportData) -> list:
         Paragraph("<b>Findings</b>", _TABLE_H),
     ]]
 
-    for cat_id, cat_name in OWASP_2025_CATEGORIES:
+    for cat_id, cat_name in categories.items():
         db_entry = cov_lookup.get(cat_id)
         if db_entry:
             status = db_entry["status"]
@@ -103,9 +98,9 @@ def build_owasp_coverage(data: ReportData) -> list:
         st_colour = STATUS_COLOURS.get(status, colors.HexColor("#9E9E9E"))
 
         rows.append([
-            Paragraph(cat_id, _TABLE_C),
-            Paragraph(cat_name, _TABLE_C),
-            Paragraph(f'<font color="white"><b>{status_label}</b></font>',
+            Paragraph(escape(cat_id), _TABLE_C),
+            Paragraph(escape(cat_name), _TABLE_C),
+            Paragraph(f'<font color="white"><b>{escape(status_label)}</b></font>',
                       ParagraphStyle("stlbl", fontName="Helvetica-Bold", fontSize=8,
                                      textColor=colors.white)),
             Paragraph(str(finding_count) if finding_count > 0 else "—", _TABLE_C),
@@ -128,7 +123,7 @@ def build_owasp_coverage(data: ReportData) -> list:
         ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
         ("ALIGN", (3, 0), (3, -1), "CENTER"),
     ]
-    for i, (cat_id, _) in enumerate(OWASP_2025_CATEGORIES, start=1):
+    for i, (cat_id, _) in enumerate(categories.items(), start=1):
         db_entry = cov_lookup.get(cat_id)
         if db_entry:
             status = db_entry["status"]

@@ -13,7 +13,7 @@ logger = logging.getLogger("Vulnivity.api.settings")
 router = APIRouter(prefix="/settings", tags=["Settings"])
 
 # Settings that must never be returned to the frontend
-_SENSITIVE_KEYS = {"secret_key", "nvd_api_key"}
+_SENSITIVE_KEYS = {"secret_key", "nvd_api_key", "zap_api_key"}
 
 # Default settings with descriptions
 _DEFAULTS: dict[str, tuple[str, str]] = {
@@ -35,7 +35,7 @@ async def get_settings(db: AsyncSession = Depends(get_db)) -> dict:
     """Return all non-sensitive application settings."""
     result = await db.execute(select(AppSettings))
     rows = result.scalars().all()
-    stored = {row.key: row.value for row in rows if row.key not in _SENSITIVE_KEYS}
+    stored = {row.key: row.value for row in rows if row.key.casefold() not in _SENSITIVE_KEYS}
 
     # Merge with defaults for any keys not yet stored
     merged = {}

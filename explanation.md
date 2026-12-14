@@ -54,7 +54,7 @@ Commercial VAPT platforms are expensive and cloud-hosted. Free tools (OWASP ZAP,
 
 ### What happens when the application runs?
 
-1. The FastAPI backend starts on `http://127.0.0.1:8080` (configurable via `.env`).
+1. The FastAPI backend starts on `http://[::1]:8000` (configurable via `.env`).
 2. The React frontend starts on `http://127.0.0.1:5173` (Vite dev server).
 3. The user creates an assessment, defines its scope, and confirms authorization.
 4. The user starts a scan. The backend launches an `AssessmentOrchestrator` as an `asyncio` background task.
@@ -293,7 +293,7 @@ frontend/
 ├── index.html           ← Vite entry HTML
 ├── package.json         ← npm dependencies and scripts
 ├── package-lock.json    ← Locked dependency tree
-├── vite.config.ts       ← Vite config: port 5173, proxy /api → localhost:8080
+├── vite.config.ts       ← Vite config: port 5173, proxy /api → [::1]:8000
 ├── tailwind.config.js   ← Tailwind CSS configuration
 ├── postcss.config.js    ← PostCSS configuration
 ├── tsconfig.json        ← TypeScript project references config
@@ -421,8 +421,8 @@ Key settings and their defaults:
 | Setting | Default | Purpose |
 |---------|---------|---------|
 | `app_name` | `"Vulnivity"` | Application name shown in API metadata |
-| `app_host` | `"127.0.0.1"` | Bind address for uvicorn |
-| `app_port` | `8000` | Bind port (`.env.example` and API docs show 8080) |
+| `app_host` | `"::1"` | IPv6 loopback |
+| `app_port` | `8000` | Backend HTTP and WebSocket port |
 | `debug` | `False` | SQLAlchemy echo + FastAPI debug mode |
 | `secret_key` | `"dev-secret-key-change-in-production"` | Used by `python-jose` if auth is added |
 | `database_url` | `sqlite+aiosqlite:///…/data/database/Vulnivity.db` | SQLAlchemy async DSN |
@@ -437,7 +437,7 @@ Key settings and their defaults:
 | `cve_cache_ttl_hours` | `24` | TTL for NVD/CISA cache files |
 | `log_level` | `"INFO"` | Python logging level |
 
-**Important:** The `app_port` default in `config.py` is `8000`, but the `.env.example` file and `docs/API.md` both use `8080`. The `vite.config.ts` proxy target is `http://127.0.0.1:8080`. If the backend starts on the default port 8000, the frontend proxy will fail. The correct usage is to set `APP_PORT=8080` in `.env`.
+The Vite proxy uses IPv6 loopback to separate API traffic from other IPv4 services.
 
 ### 3.4 Database Layer
 
@@ -792,7 +792,7 @@ Uses both polling (`progressService.get()`) and WebSocket (`progressService.subs
 
 **`findingService.ts`** — Wraps finding CRUD and severity stats.
 
-**`progressService.ts`** — `get()` returns a `ProgressSnapshot`. `subscribe()` opens a WebSocket to `ws://127.0.0.1:8080/api/v1/assessments/{id}/ws` and returns a cleanup function.
+**`progressService.ts`** uses the browser host for the progress WebSocket through the Vite proxy.
 
 **`reconService.ts`** — Wraps assets/endpoints/technologies endpoints.
 
@@ -824,7 +824,7 @@ The only runtime configuration source the backend reads is environment variables
 **Critical configuration that must be set for a working installation:**
 
 ```ini
-APP_PORT=8080            # Must match vite.config.ts proxy target port
+APP_PORT=8000            # Must match vite.config.ts proxy target port
 SECRET_KEY=<long-random-string>   # Change from the insecure default
 DATABASE_URL=sqlite+aiosqlite:///./data/database/Vulnivity.db
 NVD_API_KEY=             # Optional; leave blank for anonymous NVD access (rate-limited)
@@ -856,9 +856,9 @@ Documents default values for key settings. Not runtime-loaded — these same val
 
 ### 5.5 Vite proxy (`frontend/vite.config.ts`)
 
-The Vite dev server proxies all requests starting with `/api` to `http://127.0.0.1:8080`. This proxy only operates during development (`npm run dev`). It means the frontend can call `/api/v1/assessments` and Vite will forward it to `http://127.0.0.1:8080/api/v1/assessments`.
+The Vite dev server proxies all requests starting with `/api` to `http://[::1]:8000`. This proxy only operates during development (`npm run dev`). It means the frontend can call `/api/v1/assessments` and Vite will forward it to `http://[::1]:8000/api/v1/assessments`.
 
-The WebSocket client in `progressService.ts` connects directly to `ws://127.0.0.1:8080/api/v1/assessments/{id}/ws` — the WebSocket URL is hardcoded rather than relative. This means the backend port must match.
+The WebSocket client uses the same proxy as the REST API.
 
 ### 5.6 `pyproject.toml`
 
@@ -965,7 +965,7 @@ findings table → report_data.py → pdf_generator.py → data/reports/...pdf
 ### `scripts/run_local.py`
 
 **Purpose:** Start the backend server.
-**Triggered by:** Manual execution (`.venv\Scripts\python.exe scripts\run_local.py [--port 8080] [--reload]`).
+**Triggered by:** Manual execution (`.venv\Scripts\python.exe scripts\run_local.py [--port 8000] [--reload]`).
 **What it does:**
 - Adds the project root to `sys.path`.
 - Parses `--host`, `--port`, `--reload` CLI arguments.
@@ -1021,7 +1021,7 @@ These files exist in the scripts directory but are development helpers used duri
 graph TB
     User["User (Browser)"]
     FE["Frontend\nReact + TypeScript\nlocalhost:5173"]
-    BE["Backend\nFastAPI + uvicorn\nlocalhost:8080"]
+    BE["Backend\nFastAPI + uvicorn\n[::1]:8000"]
     DB["SQLite\nVulnivity.db"]
     FS["Local Filesystem\ndata/evidence\ndata/reports\ndata/logs"]
     NVD["NVD API\nnvd.nist.gov"]
@@ -1045,7 +1045,7 @@ sequenceDiagram
     participant U as User
     participant FE as React Frontend (5173)
     participant VE as Vite Proxy
-    participant BE as FastAPI Backend (8080)
+    participant BE as FastAPI Backend (8000)
     participant DB as SQLite
 
     U->>FE: Navigate to /assessments/new
@@ -1164,10 +1164,10 @@ flowchart TD
     LOG["configure_logging()\nrotating file + console"]
     INITDB["init_db()\nBase.metadata.create_all"]
     RECOVER["recover_stale_jobs()\nmark RUNNING → FAILED"]
-    READY["FastAPI app ready\nlistening on 127.0.0.1:8080"]
+    READY["FastAPI app ready\nlistening on [::1]:8000"]
 
     NPMD["npm run dev\nVite dev server on :5173"]
-    PROXY["Vite proxies /api → :8080"]
+    PROXY["Vite proxies /api → :8000"]
     BROWSER["User opens browser\nhttp://127.0.0.1:5173"]
 
     START --> DIRS --> LOG --> INITDB --> RECOVER --> READY
@@ -1194,7 +1194,7 @@ flowchart LR
 
     CLONE --> SETUP --> VENV --> DEPS --> INITDB --> DOTENV
 
-    RUN_BE["run_local.py --port 8080 --reload"]
+    RUN_BE["run_local.py --port 8000 --reload"]
     RUN_FE["cd frontend && npm run dev"]
 
     DOTENV --> RUN_BE
@@ -1242,7 +1242,7 @@ This creates `.venv/`, installs Python packages from `requirements.txt`, install
 
 **Edit `.env`** to set at minimum:
 ```ini
-APP_PORT=8080
+APP_PORT=8000
 SECRET_KEY=<long-random-string>
 ```
 
@@ -1253,11 +1253,11 @@ On backend start, `backend/config.py`'s `Settings` class (inheriting from `pydan
 ### Step 4: Application Initialization — Backend Startup
 
 ```powershell
-.\.venv\Scripts\python.exe scripts\run_local.py --port 8080 --reload
+.\.venv\Scripts\python.exe scripts\run_local.py --port 8000 --reload
 ```
 
 **Execution trace:**
-1. `run_local.py` → `uvicorn.run("backend.main:app", host="127.0.0.1", port=8080, reload=True)`
+1. `run_local.py` → `uvicorn.run("backend.main:app", host="::1", port=8000, reload=True)`
 2. uvicorn imports `backend/main.py` and calls `create_app()`.
 3. `create_app()` registers CORS, rate limiting, and all 12 routers.
 4. uvicorn triggers the `lifespan` async context manager's startup block.
@@ -1265,7 +1265,7 @@ On backend start, `backend/config.py`'s `Settings` class (inheriting from `pydan
 6. `configure_logging()` sets up console + rotating file handlers.
 7. `init_db()` runs `Base.metadata.create_all` — creates all SQLite tables if absent.
 8. `recover_stale_jobs()` queries for RUNNING assessments/jobs and marks them FAILED.
-9. API is now live at `http://127.0.0.1:8080/api/v1`.
+9. API is now live at `http://[::1]:8000/api/v1`.
 
 ### Step 5: Frontend Startup
 
@@ -1276,7 +1276,7 @@ npm run dev
 
 **Execution trace:**
 1. `vite` starts the development server on `http://127.0.0.1:5173`.
-2. Vite reads `vite.config.ts`: configures proxy (`/api` → `http://127.0.0.1:8080`).
+2. Vite reads `vite.config.ts`: configures proxy (`/api` → `http://[::1]:8000`).
 3. TypeScript compilation begins (HMR for development).
 4. `index.html` loads `src/main.tsx` via the ES module entry point.
 5. React renders `<App />` which mounts `<BrowserRouter>` and `<Routes>`.
@@ -1310,7 +1310,7 @@ npm run dev
    - Instantiates `AssessmentOrchestrator(assessment_id, AsyncSessionLocal, job_id)`.
    - Calls `jm.submit(job_id, orchestrator.run())`.
    - Returns `202 { message: "Scan started", job_id }`.
-5. Frontend opens WebSocket `ws://127.0.0.1:8080/api/v1/assessments/{id}/ws`.
+5. Frontend opens the progress WebSocket through the Vite proxy.
 
 ### Step 8: Orchestrator Executes Phases
 
@@ -1519,7 +1519,7 @@ Both scripts create `.venv`, install Python and Node.js dependencies, initialize
 Edit `Hacktivity/.env`:
 
 ```ini
-APP_PORT=8080            # Must match vite.config.ts proxy target
+APP_PORT=8000            # Must match vite.config.ts proxy target
 SECRET_KEY=replace-with-long-random-string
 LOG_LEVEL=INFO           # DEBUG for verbose output
 NVD_API_KEY=             # Optional: get from https://nvd.nist.gov/developers/request-an-api-key
@@ -1529,13 +1529,13 @@ NVD_API_KEY=             # Optional: get from https://nvd.nist.gov/developers/re
 
 ```powershell
 # From Hacktivity/ directory:
-.\.venv\Scripts\python.exe scripts\run_local.py --port 8080 --reload
+.\.venv\Scripts\python.exe scripts\run_local.py --port 8000 --reload
 ```
 
 The `--reload` flag enables auto-reload on file changes (development only).
 
-Backend is available at: `http://127.0.0.1:8080`
-API documentation: `http://127.0.0.1:8080/api/docs`
+Backend is available at: `http://[::1]:8000`
+API documentation: `http://[::1]:8000/api/docs`
 
 ### How to Run the Frontend
 
@@ -1599,12 +1599,12 @@ The production build produces `frontend/dist/index.html` and minified assets. Th
 ### Troubleshooting Common Issues
 
 **Backend starts but frontend cannot reach the API:**
-- Confirm `APP_PORT=8080` is set in `.env`.
-- Confirm `vite.config.ts` proxy target is `http://127.0.0.1:8080`.
-- Verify the backend is running: `curl http://127.0.0.1:8080/api/v1/health`.
+- Confirm `APP_PORT=8000` is set in `.env`.
+- Confirm `vite.config.ts` proxy target is `http://[::1]:8000`.
+- Verify the backend is running: `curl http://[::1]:8000/api/v1/health`.
 
 **WebSocket connection fails:**
-- Check the `progressService.ts` hardcoded URL: `ws://127.0.0.1:8080/api/v1/assessments/{id}/ws`.
+- Check that the Vite proxy forwards WebSockets.
 - Confirm the backend port matches.
 
 **Scan never starts (403 Forbidden):**
@@ -1633,8 +1633,8 @@ The production build produces `frontend/dist/index.html` and minified assets. Th
 
 ### Verified Issues
 
-**Port mismatch in defaults:**
-`config.py` defaults `app_port` to `8000`, but `vite.config.ts` proxies to `8080`, the `.env.example` uses `8080`, and `docs/API.md` documents `8080`. If a developer starts the backend without setting `APP_PORT=8080`, the frontend proxy will fail silently (the fetch calls will return network errors). This is confusing for new developers. The `.env.example` already has the correct value; the `config.py` default should match it.
+**Backend address:**
+Keep the configured backend host and port aligned with the proxy target.
 
 **ZAP and Nuclei adapters not wired:**
 `tool_config.yaml`, `ToolManager`, the scan profiles, and `README.md` all reference OWASP ZAP and Nuclei as supported integrations. No `zap_adapter.py` or `nuclei_adapter.py` exists in `backend/integrations/`. Phase 6 of the orchestrator unconditionally raises `PhaseSkipped`. The assessment reaches `COMPLETED` but the most significant automated vulnerability scanning never occurs.
@@ -1645,8 +1645,8 @@ The `alembic` package is installed and an empty `migrations/` directory exists. 
 **Three SQLite database files:**
 `Hacktivity.db` and `localvapt.db` both exist in `data/database/` from earlier naming iterations. Neither is referenced in current code. They may contain leftover test data and should be deleted to avoid confusion.
 
-**Hardcoded WebSocket URL in `progressService.ts`:**
-The URL `ws://127.0.0.1:8080/api/v1/assessments/{id}/ws` is hardcoded. If the backend port changes, the WebSocket stops working while the REST API (which uses the Vite proxy) continues to work. This creates an asymmetric failure mode.
+**Progress connection:**
+The frontend uses the page host for WebSockets. Preserve WebSocket forwarding when changing the proxy.
 
 **`axios` declared but unused:**
 `axios` is listed in `package.json` dependencies and installed, but `api.ts` uses native `fetch`. The axios package adds ~50 KB to the bundle for no reason.

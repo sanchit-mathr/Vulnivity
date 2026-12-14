@@ -15,7 +15,7 @@ from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.auth import require_auth
-from backend.core.event_manager import public_message
+from backend.core.event_manager import job_error_code, mapping_summary, public_message, public_operations
 from backend.core.job_manager import get_job_manager
 from backend.database.database import get_db, AsyncSessionLocal
 from backend.database.models import (
@@ -122,6 +122,9 @@ async def _build_progress(assessment_id: str, db: AsyncSession) -> dict:
                 "started_at": j.started_at.isoformat() if j.started_at else None,
                 "completed_at": j.completed_at.isoformat() if j.completed_at else None,
                 "duration_seconds": j.duration_seconds,
+                "error_code": job_error_code(j),
+                "operations": public_operations(j),
+                "result_summary": mapping_summary(j.configuration_snapshot),
                 "error": public_message(j.error_message) if j.error_message else None,
             }
             for j in jobs
@@ -171,6 +174,7 @@ async def progress_websocket(assessment_id: str, websocket: WebSocket) -> None:
                 snapshot = await _build_progress(assessment_id, db)
 
             if "error" in snapshot:
+                logger.warning("code=WS-4404 assessment=%s", assessment_id)
                 await websocket.close(code=4404)
                 return
             await websocket.send_text(json.dumps(snapshot, default=str))
@@ -190,11 +194,12 @@ async def progress_websocket(assessment_id: str, websocket: WebSocket) -> None:
             await asyncio.sleep(2)
 
     except (HTTPException, asyncio.TimeoutError, KeyError):
+        logger.warning("code=WS-4401 assessment=%s", assessment_id)
         await websocket.close(code=4401)
     except WebSocketDisconnect:
         logger.info("WebSocket disconnected for assessment %s", assessment_id)
     except Exception as exc:
-        logger.error("WebSocket error for %s: %s", assessment_id, exc)
+        logger.error("code=WS-1011 assessment=%s exception=%s", assessment_id, type(exc).__name__)
         try:
             await websocket.close(code=1011)
         except (RuntimeError, WebSocketDisconnect):
@@ -209,6 +214,7 @@ async def activity_history(
     event_type: str | None = Query(None, min_length=1, max_length=100),
     phase: str | None = Query(None, min_length=1, max_length=100),
     tool: str | None = Query(None, min_length=1, max_length=100),
+    finding_id: str | None = Query(None, min_length=1, max_length=36),
     before: str | None = Query(None, min_length=1, max_length=36),
     since: datetime | None = None,
     until: datetime | None = None,
@@ -217,13 +223,18 @@ async def activity_history(
 ) -> dict:
     if await db.get(Assessment, assessment_id) is None:
         raise HTTPException(404, "Assessment not found")
-    query = select(ActivityLog, ScanJob.module_name, ScanJob.tool_name).outerjoin(
+    from sqlalchemy import func
+    event_tool = func.coalesce(ActivityLog.details["tool"].as_string(), ScanJob.tool_name)
+    query = select(ActivityLog, ScanJob.module_name, event_tool).outerjoin(
         ScanJob, (ScanJob.id == ActivityLog.job_id) & (ScanJob.assessment_id == assessment_id)
     ).where(ActivityLog.assessment_id == assessment_id)
     for column, value in ((ActivityLog.severity, severity), (ActivityLog.event_type, event_type),
-                          (ScanJob.module_name, phase), (ScanJob.tool_name, tool)):
+                          (ScanJob.module_name, phase), (event_tool, tool)):
         if value is not None:
             query = query.where(column == value)
+    if finding_id:
+        query = query.where(ActivityLog.details["finding_id"].as_string() == finding_id)
+
     def utc(value: datetime) -> datetime:
         return value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
 

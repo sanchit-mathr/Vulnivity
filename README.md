@@ -1,5 +1,7 @@
 # Vulnivity
 
+**Recovery in progress.** External tool coverage remains unverified. See the [review guide](docs/USER_GUIDE.md), [developer notes](docs/DEVELOPER_GUIDE.md), [read-only demo](docs/DEMO_WALKTHROUGH.md) and [technical script](docs/TECHNICAL_DEMO_SCRIPT.md).
+
 ### Local-First Web Application Vulnerability Assessment and Penetration Testing Platform
 
 Vulnivity is a locally hosted platform for organizing and performing
@@ -397,7 +399,7 @@ Open two terminal windows from the project root.
 **Windows:**
 
 ``` powershell
-.\.venv\Scripts\python.exe scripts\run_local.py --port 8080 --reload
+.\.venv\Scripts\python.exe scripts\run_local.py --port 8000 --reload
 ```
 
 **Linux:**
@@ -410,7 +412,7 @@ The backend binds to the configured local host. The documented default
 is `127.0.0.1`. The API documentation is available at:
 
 ``` text
-http://127.0.0.1:8080/api/docs
+http://[::1]:8000/api/docs
 ```
 
 If you use a different backend port, use that port in the URL.

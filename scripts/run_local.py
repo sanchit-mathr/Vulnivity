@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
 Start Vulnivity backend server locally.
-Binds to 127.0.0.1 — not accessible from other machines.
+Defaults to IPv6 loopback (::1) — not accessible from other machines.
 
 Usage:
     python scripts/run_local.py [--port 8000] [--reload]
@@ -23,9 +23,10 @@ def main() -> None:
     parser.add_argument("--port", type=int, default=settings.app_port, help="Port to bind to")
     parser.add_argument("--reload", action="store_true", help="Enable auto-reload for development")
     args = parser.parse_args()
+    display_host = f"[{args.host}]" if ":" in args.host else args.host
 
-    print(f"\n  Vulnivity backend starting on http://{args.host}:{args.port}")
-    print(f"  API docs available at http://{args.host}:{args.port}/api/docs")
+    print(f"\n  Vulnivity backend starting on http://{display_host}:{args.port}")
+    print(f"  API docs available at http://{display_host}:{args.port}/api/docs")
     print(f"  Press Ctrl+C to stop.\n")
 
     uvicorn.run(

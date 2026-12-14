@@ -22,8 +22,8 @@ class Settings(BaseSettings):
 
     # Application
     app_name: str = "Vulnivity"
-    app_host: str = "127.0.0.1"
-    app_port: int = 8080
+    app_host: str = "::1"
+    app_port: int = 8000
     debug: bool = False
     secret_key: str = ""
 

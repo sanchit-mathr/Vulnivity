@@ -410,3 +410,75 @@ async def test_existing_and_unknown_review_types(client, db_session):
     assert data["business_impact"] is None
     assert data["cvss_score"] is None and data["cvss_vector"] is None
     assert data["root_cause"] and data["remediation_guidance"]
+
+
+@pytest.mark.asyncio
+async def test_review_history_is_scoped_and_omits_free_text(client):
+    aid, fid = await _make_assessment_with_finding(client)
+    other, other_id = await _make_assessment_with_finding(client)
+    path = f"/api/v1/findings/{fid}"
+    saved = await client.patch(path, json={"remediation_status": "fixed",
+                                           "validation_notes": "password=PRIVATE_MARKER"})
+    assert saved.status_code == 200 and "PRIVATE_MARKER" not in saved.text
+    assert saved.json()["retest_status"] == "not_retested"
+    assert (await client.post(path + "/retest?retest_status=still_vulnerable")).status_code == 200
+    assert (await client.post(path + "/validate?validation_status=under_investigation")).status_code == 200
+    history = f"/api/v1/assessments/{aid}/activity?finding_id={fid}"
+    result = await client.get(history)
+    assert result.status_code == 200 and "PRIVATE_MARKER" not in result.text
+    assert "open → fixed" in result.text
+    assert "not_retested → still_vulnerable" in result.text
+    assert "potential → under_investigation" in result.text
+    assert all(item["details"]["finding_id"] == fid for item in result.json()["items"])
+    assert not (await client.get(history.replace(fid, other_id))).json()["items"]
+    assert not (await client.get(history.replace(aid, other))).json()["items"]
+    assert (await client.delete(path)).status_code == 200
+    assert "finding_deleted" in (await client.get(history)).text
+
+
+def test_mapping_summary_never_invents_tool_execution():
+    from backend.core.event_manager import mapping_summary
+    assert mapping_summary({}) is None
+    assert mapping_summary({"endpoints_discovered": None, "endpoints_persisted": 0}) is None
+    summary = mapping_summary({"endpoints_discovered": 0, "endpoints_persisted": 0})
+    assert "Coverage is unverified" in summary and "Katana" not in summary
+    assert "returned 3 endpoints and saved 1" in mapping_summary({
+        "endpoints_discovered": 3, "endpoints_persisted": 1})
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state,exit_code,counts,expected", [
+    ("completed", 0, (3, 2, 1), "completed"),
+    ("completed", 0, (0, 0, 0), "completed"),
+    ("skipped", None, (None, None, None), "skipped"),
+    ("launch_failed", None, (None, None, None), "launch_failed"),
+    ("timed_out", None, (None, None, None), "timed_out"),
+    ("returned", 13, (None, None, None), "failed"),
+    ("completed", 0, (4, 0, 0), "completed"),
+])
+async def test_operation_history(client, db_session, state, exit_code, counts, expected):
+    from datetime import datetime, timezone, timedelta
+    from unittest.mock import Mock
+    from backend.core.orchestrator import _make_job, _operation
+
+    aid, _ = await _make_assessment_with_finding(client)
+    job = _make_job(aid, "Fixture")
+    db_session.add(job)
+    await db_session.flush()
+    process = Mock(returncode=exit_code)
+    reason = "Fixture reason api_key=hidden" if expected != "completed" else None
+    _operation(job, "fixture", state, exit_code=process.returncode,
+               started=datetime.now(timezone.utc) - timedelta(seconds=1),
+               parsed_count=counts[0], accepted_count=counts[1], saved_count=counts[2],
+               reason=reason, error_code="secret=hidden")
+    await db_session.commit()
+    data = (await client.get(f"/api/v1/assessments/{aid}/activity?tool=fixture")).json()
+    row, = data["items"]
+    assert row["job_id"] == job.id and row["assessment_id"] == aid
+    d = row["details"]
+    assert d["status"] == expected and d["exit_code"] == exit_code
+    assert d["duration_seconds"] >= 1
+    assert tuple(d[k] for k in ("parsed_count", "accepted_count", "saved_count")) == counts
+    assert "hidden" not in str(data)
+    if reason:
+        assert "Fixture reason" in row["message"] and d["error_code"].startswith("OP-")

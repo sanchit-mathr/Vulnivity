@@ -87,7 +87,7 @@ class _VulnivityDocTemplate(BaseDocTemplate):
         )
         body_frame = Frame(
             MARGIN, MARGIN + 1.2 * cm,
-            PAGE_W - 2 * MARGIN, PAGE_H - 2 * MARGIN - 1.2 * cm,
+            PAGE_W - 2 * MARGIN, PAGE_H - 2 * MARGIN - 2.3 * cm,
             id="body",
             leftPadding=0, rightPadding=0, topPadding=0, bottomPadding=0,
         )

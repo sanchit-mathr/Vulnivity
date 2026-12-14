@@ -296,7 +296,7 @@ export default function AssessmentDetails() {
           {/* Job details */}
           <div className="space-y-1">
             {progress.job_details.filter(job => job.module !== 'orchestrator').map((job) => (
-              <div key={job.id} className="flex items-center gap-3 py-1.5 text-sm">
+              <div key={job.id} className="flex flex-wrap items-center gap-3 py-1.5 text-sm">
                 <span
                   className={`w-2 h-2 rounded-full flex-shrink-0 ${statusDot[job.status] ?? 'bg-gray-600'}`}
                 />
@@ -316,12 +316,25 @@ export default function AssessmentDetails() {
                     : ''}
                 </span>
                 <StatusBadge status={job.status} />
+                {job.result_summary && <span className="basis-full pl-5 text-xs text-amber-200">
+                  {job.result_summary}
+                </span>}
+                {job.operations?.map((op, index) => (
+                  <span key={index} className="basis-full pl-5 text-xs text-gray-300 break-words">
+                    {op.tool} · {op.status}
+                    {' · exit ' + (op.exit_code ?? 'unknown')}
+                    {' · results ' + (op.result_count ?? 'unknown')}
+                    {op.error_code && <code> · {op.error_code}</code>}
+                    {op.reason && ' — ' + op.reason}
+                  </span>
+                ))}
                 {job.error && (
-                  <span
-                    className="text-xs text-red-400 max-w-[200px] truncate"
-                    title={job.error}
-                  >
-                    {job.error}
+                  <span className="basis-full pl-5 text-xs text-red-400 break-words">
+                    <code className="font-semibold">{job.error_code ?? 'JOB-UNCLASSIFIED'}</code>
+                    {' — '}{job.error}
+                    {(!job.error_code || job.error_code === 'JOB-UNCLASSIFIED') &&
+                      ' No specific error code was recorded for this job.'}
+                    <span className="block text-gray-400 select-all">Job {job.id}</span>
                   </span>
                 )}
               </div>

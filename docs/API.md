@@ -1,10 +1,10 @@
 # Vulnivity API Reference
 
-Base URL: `http://127.0.0.1:8080/api/v1`
+Base URL: `http://[::1]:8000/api/v1`
 
-Interactive docs: `http://127.0.0.1:8080/api/docs`
+Interactive docs: `http://[::1]:8000/api/docs`
 
-> **Note:** Port 8080 is used by default on this installation (port 8000 is occupied). Set `APP_PORT=8080` in `.env`.
+The backend uses IPv6 loopback. The frontend forwards /api requests and WebSockets to that address.
 
 ---
 
@@ -248,6 +248,11 @@ score preserves its value. Scores outside 0 through 10 return 422.
 
 ## Assessment activity
 
+Optional `finding_id` restricts activity to linked events in this assessment. Legacy events without this ID are omitted when filtering. Use ISO timestamps with offsets for inclusive `since` and `until` bounds. Reversed bounds are invalid.
+
+Progress may include a phase `result_summary` distinguishing returned and saved counts. Missing source outcomes leave participation unverified.
+
+
 `GET /assessments/{id}/activity` returns newest-first persisted events for one assessment.
 Use `skip` and `limit` (default 20, maximum 100). The result contains `items` and
 `has_more`. Optional exact filters are `severity`, `event_type`, `phase` and `tool`.
@@ -278,3 +283,25 @@ Evidence metadata now includes a nullable source. Older records have no
 asserted source. New PDF metadata includes size_bytes, content_type and
 finding_counts. Hash checks detect changes relative to stored digests and
 do not establish immutability.
+
+## Application diagnostics
+
+For an HTTP failure, copy the request ID from the notice. Search for that exact value in data/logs/vulnivity.log or its rotated files. A code identifies the kind of failure. A request ID identifies one occurrence. Application logs record the method, route template, response status and elapsed milliseconds to response headers. They do not confirm that a streamed download reached the browser.
+
+* Successful application requests and errors include X-Request-ID. Error responses include X-Error-Code, error_code, request_id and detail. Validation detail remains a list of field errors. Input values are omitted from the validation structure.
+* The code usually combines the route module and HTTP status. SETTINGS-401 means the settings request required authentication. REPORTS-422 means the report request was rejected. API-404 indicates an unmatched route. API-429 indicates application rate limiting.
+* DB-ERROR, APP-TIMEOUT, APP-IO and APP-UNEXPECTED indicate exceptions during request handling. DB-HEALTH identifies degraded database health even when the HTTP health resource responds successfully. STARTUP-DB and STARTUP-RECOVERY are startup log codes.
+* For background work, search by job ID or assessment ID as well. JOB-WORKER indicates an unhandled worker exception. A returned worker does not establish successful coverage. OP-FAILED, OP-UNAVAILABLE, OP-TIMED-OUT, OP-CANCELED and OP-SKIPPED describe individual recorded operations. Missing historical fields remain unknown.
+* TOOL-CHECK indicates an exception during dependency inventory. TOOL-UNAVAILABLE, TOOL-TIMEOUT and TOOL-EXIT describe unconfirmed availability, a timeout or nonzero status. Independent inventory results are retained.
+* WS-4401 means progress authorization failed or timed out. WS-4404 means the assessment was not found. WS-1011 is a server stream error. WS-OFFLINE indicates that the fallback request failed.
+* CLIENT-NETWORK, CLIENT-RESPONSE, CLIENT-DOWNLOAD and CLIENT-IMAGE identify browser transport, decoding, transfer and media errors. CLIENT-RENDER and CLIENT-UNEXPECTED cover interface exceptions. Browser-only failures can lack a server reference. The UI keeps up to five distinct notices, newest first. Dismiss one to see the next.
+
+Never attach credentials, full request bodies or unreviewed logs to an issue. Include the code, request or job ID, time, action and sanitized description.
+
+
+### Operation outcomes
+
+Filter activity with `event_type=tool_outcome` and optionally `tool`. The event's tool takes priority over the parent job label. Each new outcome recorded through the shared operation recorder has a timestamp, tool, status, sanitized message, and nullable start time, duration, exit code, error code and result count. Unknown is distinct from zero. A returned adapter response alone cannot establish process success. These events do not backfill historical records or cover workflows that emit only aggregate counts.
+
+
+For tool_outcome events, read assessment_id, job_id, timestamp, tool and message from the activity row. Its details include status, error_code, exit_code, duration_seconds, started_at, completed_at and nullable parsed_count, accepted_count and saved_count. The older result_count is an adapter return count. Never substitute it for stage counts. A completed operation with parsed_count greater than zero and accepted_count zero indicates filtering. A zero saved_count alone does not explain a loss of results. Missing events do not imply a skip.

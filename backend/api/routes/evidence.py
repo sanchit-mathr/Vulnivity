@@ -159,7 +159,7 @@ async def add_evidence(
     await db.flush()
     await db.refresh(evidence)
     await EventManager(db, finding.assessment_id).log(
-        "evidence_added", f"Evidence added to {finding.finding_code}"
+        "evidence_added", f"Evidence added to {finding.finding_code}", finding_id=finding.id
     )
 
     logger.info(
@@ -218,7 +218,7 @@ async def delete_evidence(evidence_id: str, db: AsyncSession = Depends(get_db)) 
         raise HTTPException(status_code=404, detail="Evidence not found")
     if ev.file_path:
         delete_evidence_file(ev.file_path)
-    await EventManager(db, ev.assessment_id).log("evidence_deleted", f"Evidence {ev.id} removed from finding {ev.finding_id}")
+    await EventManager(db, ev.assessment_id).log("evidence_deleted", f"Evidence {ev.id} removed from finding {ev.finding_id}", finding_id=ev.finding_id)
     await db.delete(ev)
     await db.flush()
 

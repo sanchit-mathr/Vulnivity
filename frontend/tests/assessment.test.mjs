@@ -68,6 +68,10 @@ test('activity stream reconnects, ignores other assessments and stops after comp
     assert.ok(sockets[1].closed)
     sockets[1].onclose()
     assert.equal(progressService.get.mock.callCount(), 1)
+    stop = progressService.subscribe('one', () => {}, state => states.push(state))
+    sockets[2].onclose({ code: 4404 })
+    assert.match(states.at(-1), /WS-4404/)
+    assert.equal(progressService.get.mock.callCount(), 1)
   } finally {
     stop?.()
     for (const [key, descriptor] of saved) {
@@ -76,4 +80,31 @@ test('activity stream reconnects, ignores other assessments and stops after comp
     }
     await server.close()
   }
+})
+
+
+test('activity outcomes preserve missing values and separate filtering from zero results', async () => {
+  const server = await createServer({ server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true }, appType: 'custom' })
+  try {
+    const { OperationOutcome } = await server.ssrLoadModule('/src/components/assessments/ActivityHistory.tsx')
+    for (const [status, exit, parsed, accepted, saved, expected] of [
+      ['completed', 0, 5, 4, 2, 'Saved 2'],
+      ['completed', 0, 0, 0, 0, 'zero parsed results'],
+      ['completed', 0, 5, 0, 0, 'all parsed results filtered out'],
+      ['skipped', null, null, null, null, 'skipped'],
+      ['timed_out', null, null, null, null, 'timed out'],
+      ['launch_failed', null, null, null, null, 'launch failed'],
+      ['failed', 13, null, null, null, 'Exit 13'],
+      ['returned', null, null, null, null, 'completion unverified'],
+    ]) {
+      const row = { tool: 'katana', message: 'Fixture reason', details: {
+        status, exit_code: exit, parsed_count: parsed, accepted_count: accepted, saved_count: saved,
+      } }
+      const html = renderToStaticMarkup(React.createElement(OperationOutcome, { row }))
+      for (const text of ['Web crawling', 'Fixture reason', expected, 'Parsed ' + (parsed ?? 'unknown')]) {
+        assert.ok(html.includes(text), html)
+      }
+    }
+  } finally { await server.close() }
 })

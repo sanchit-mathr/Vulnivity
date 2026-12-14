@@ -5,7 +5,7 @@ import type { LogEntry, ProgressSnapshot } from '../../services/progressService'
 interface Row extends LogEntry {
   phase: string | null
   tool: string | null
-  details: { duration_seconds?: number; result_count?: number; exit_code?: number; status?: string } | null
+  details: { parsed_count?: number | null; accepted_count?: number | null; saved_count?: number | null; error_code?: string; duration_seconds?: number; result_count?: number; exit_code?: number; status?: string } | null
 }
 interface Page { items: Row[]; has_more: boolean }
 interface Props {
@@ -15,10 +15,71 @@ interface Props {
   progress: ProgressSnapshot | null
 }
 
+const tasks: Record<string, string> = {
+  scope_validation: 'Checking authorized scope',
+  reconnaissance: 'Reviewing host discovery',
+  technology_detection: 'Identifying technologies',
+  endpoint_mapping: 'Mapping web endpoints',
+  configuration_assessment: 'Checking application configuration',
+  vulnerability_assessment: 'Reviewing vulnerability checks',
+  result_normalization: 'Organizing results',
+  validation_review: 'Preparing findings for review',
+  assessment_completion: 'Finalizing the assessment',
+}
+const actions: Record<string, string> = {
+  tool_outcome: 'Tool outcome',
+  recon_subdomains: 'Subdomain discovery results',
+  recon_live_host: 'Host availability check',
+  recon_host_unreachable: 'Host unreachable',
+  tech_detection_results: 'Technology identification results',
+  endpoint_mapping_results: 'Web endpoint totals',
+  mapping_warning: 'Web mapping warning',
+  config_check_results: 'Configuration check results',
+  scope_validated: 'Scope check completed',
+  normalization_complete: 'Results organized',
+  validation_review_pending: 'Awaiting review',
+}
+function activityTitle(row: Row) {
+  if (row.event_type.startsWith('phase_') && row.phase) {
+    return tasks[row.phase] ?? row.phase.replace(/_/g, ' ')
+  }
+  return actions[row.event_type] ?? row.event_type.replace(/_/g, ' ')
+}
+
+const toolActions: Record<string, string> = {
+  katana: 'Web crawling', subfinder: 'Subdomain discovery', nmap: 'Network discovery',
+  nuclei: 'Template checks', zap: 'ZAP checks', httpx: 'Host checks', testssl: 'TLS checks',
+}
+
+export function OperationOutcome({ row }: { row: Row }) {
+  const d = row.details
+  const tool = row.tool ?? 'Unknown tool'
+  const action = toolActions[tool.toLowerCase()] ?? 'Tool activity'
+  const status = d?.status ?? 'unknown'
+  const counts = [d?.parsed_count, d?.accepted_count, d?.saved_count]
+  const finished = status === 'completed' && (d?.exit_code == null || d.exit_code === 0)
+  const outcome = finished && d?.parsed_count === 0 ? 'completed with zero parsed results'
+    : finished && d?.parsed_count != null && d.parsed_count > 0 && d.accepted_count === 0
+      ? 'completed, all parsed results filtered out'
+      : status === 'returned' ? 'adapter returned, completion unverified' : status.replace(/_/g, ' ')
+  return (
+    <div className="mt-1 space-y-1">
+      <p>{action} · {tool} · {outcome}</p>
+      <p className="text-xs text-gray-400">
+        {['Parsed', 'Accepted', 'Saved'].map((label, i) => label + ' ' + (counts[i] ?? 'unknown')).join(' · ')}
+        {' · Exit ' + (d?.exit_code ?? 'unknown')}
+        {' · Duration ' + (d?.duration_seconds == null ? 'unknown' : d.duration_seconds.toFixed(2) + ' s')}
+        {d?.result_count != null && ' · Returned ' + d.result_count}
+      </p>
+      <p>{d?.error_code && <code>{d.error_code} · </code>}{row.message}</p>
+    </div>
+  )
+}
+
 export default function ActivityHistory({ id, connection, running, progress }: Props) {
   const [page, setPage] = useState<Page | null>(null)
   const [anchors, setAnchors] = useState<string[]>([])
-  const [filters, setFilters] = useState({ severity: '', event_type: '', phase: '', tool: '' })
+  const [filters, setFilters] = useState({ severity: '', event_type: '', phase: '', tool: '', since: '', until: '' })
   const [revision, setRevision] = useState(0)
   const [error, setError] = useState('')
   const [following, setFollowing] = useState(true)
@@ -42,7 +103,15 @@ export default function ActivityHistory({ id, connection, running, progress }: P
     let active = true
     const params = new URLSearchParams({ limit: '20' })
     if (before) params.set('before', before)
-    for (const [key, value] of Object.entries(filters)) if (value) params.set(key, value)
+    for (const [key, value] of Object.entries(filters)) {
+      if (!value) continue
+      if (key === 'since' || key === 'until') {
+        const date = new Date(value)
+        if (!Number.isFinite(date.getTime())) continue
+        if (key === 'until') date.setSeconds(59, 999)
+        params.set(key, date.toISOString())
+      } else params.set(key, value)
+    }
     api.get<Page>('/assessments/' + id + '/activity?' + params).then(result => {
       if (!active) return
       setError('')
@@ -95,6 +164,13 @@ export default function ActivityHistory({ id, connection, running, progress }: P
         </div>
       )}
       <div className="flex flex-wrap gap-2">
+        {(['since', 'until'] as const).map(key => (
+          <label key={key} className="text-xs text-gray-400">
+            {key === 'since' ? 'From (local)' : 'Through (local)'}
+            <input type="datetime-local" className="input w-auto text-sm" value={filters[key]}
+              onChange={e => change(key, e.target.value)} />
+          </label>
+        ))}
         <select className="input w-auto text-sm" aria-label="Activity level" value={filters.severity}
           onChange={e => change('severity', e.target.value)}>
           <option value="">All levels</option>
@@ -105,8 +181,8 @@ export default function ActivityHistory({ id, connection, running, progress }: P
           <select key={key} aria-label={'Activity ' + key} className="input w-auto text-sm"
             value={filters[key]} onChange={e => change(key, e.target.value)}>
             <option value="">{key === 'phase' ? 'All phases' : 'All tools'}</option>
-            {[...new Set(jobs.map(j => key === 'phase' ? j.module : j.tool))].map(value =>
-              value && <option key={value} value={value}>{value}</option>)}
+            {[...new Set(jobs.flatMap(j => key === 'phase' ? [j.module] : [j.tool, ...(j.operations ?? []).map(op => op.tool)]))].map(value =>
+              value && <option key={value} value={value}>{key === 'phase' ? tasks[value] ?? value : value}</option>)}
           </select>
         ))}
         {filters.event_type && <button className="text-sm text-accent" onClick={() => change('event_type', '')}>
@@ -126,16 +202,22 @@ export default function ActivityHistory({ id, connection, running, progress }: P
               <div className="flex flex-wrap gap-2 text-xs text-gray-400">
                 <time>{apiDate(row.timestamp).toLocaleString()}</time>
                 <span>{row.severity}</span>
-                <button className="text-accent" title="Filter by event type"
-                  onClick={() => change('event_type', row.event_type)}>{row.event_type}</button>
-                {row.phase && <span>{row.phase.replace(/_/g, ' ')}</span>}
+                <button className="text-accent" title={`Filter by ${row.event_type}`}
+                  onClick={() => change('event_type', row.event_type)}>{activityTitle(row)}</button>
+                {row.event_type !== 'tool_outcome' && <>
                 {row.tool && <span>{row.tool}</span>}
-                {row.details?.status && <span>{row.details.status}</span>}
+                {row.details?.status && <span>at event: {row.details.status}</span>}
+                {row.details?.error_code && <code>{row.details.error_code}</code>}
                 {row.details?.duration_seconds != null && <span>{row.details.duration_seconds.toFixed(2) + ' s'}</span>}
                 {row.details?.exit_code != null && <span>{'exit ' + row.details.exit_code}</span>}
                 {row.details?.result_count != null && <span>{row.details.result_count + ' results'}</span>}
+                </>}
               </div>
-              <p className="mt-1">{row.message}</p>
+              {row.event_type === 'tool_outcome' ? <OperationOutcome row={row} /> :
+                (!row.phase || !row.details?.status || !/^phase_(start|complete)_/.test(row.event_type)) &&
+                <p className="mt-1">{row.message}</p>}
+              {row.event_type === 'endpoint_mapping_results' && row.message.includes('Katana crawler') &&
+                <p className="text-xs text-amber-200">Legacy summary. Listed sources do not confirm execution.</p>}
             </div>
           ))}
       </div>

@@ -16,3 +16,4 @@ class HealthResponse(BaseModel):
     status: str
     version: str
     database: str
+    error_code: str | None = None

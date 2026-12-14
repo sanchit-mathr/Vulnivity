@@ -58,6 +58,8 @@ def _sanitize_text(text: str) -> str:
     """Remove credentials, tokens, and secrets from free text."""
     if not text:
         return text
+    from backend.core.logging_config import redact_api_credentials
+    text = redact_api_credentials(text)
     for pattern in _SECRET_PATTERNS:
         text = pattern.sub(_REDACT_REPLACEMENT, text)
     return text
@@ -67,7 +69,7 @@ def _sanitize_dict(d: dict[str, Any]) -> dict[str, Any]:
     """Recursively sanitize all string values in a dict."""
     result: dict[str, Any] = {}
     for k, v in d.items():
-        if re.fullmatch(r"(?i)(authorization|cookie|set-cookie|password|passwd|secret|(api|x-api)[_-]?key|((access|refresh|auth|id)[_-]?)?token)", k):
+        if re.fullmatch(r"(?i)(authorization|cookie|set-cookie|password|passwd|secret|(api|x-api|zap_api)[_.-]?key|((access|refresh|auth|id)[_-]?)?token)", k):
             result[k] = _REDACT_REPLACEMENT
         elif isinstance(v, str):
             result[k] = _sanitize_text(v)
@@ -110,6 +112,7 @@ class NormalizedFinding:
     http_request: str | None = None
     http_response: str | None = None
     response_headers: dict[str, str] | None = None
+    evidence_source: str = "automated"
 
 
 _SEVERITY_MAP = {
@@ -236,7 +239,7 @@ async def _auto_create_evidence(
                 sanitized=True,
                 created_at=now,
             )
-            ev.source = "automated"
+            ev.source = nf.evidence_source
             ev.file_hash = hashlib.sha256(ev.content.encode()).hexdigest()
             db.add(ev)
 

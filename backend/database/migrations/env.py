@@ -9,7 +9,7 @@ from alembic import context
 config = context.config
 
 # Set up Python logging from the ini file.
-if config.config_file_name is not None:
+if config.config_file_name is not None and not config.attributes.get("preserve_logging"):
     fileConfig(config.config_file_name)
 
 # Import the SQLAlchemy Base and register all models so autogenerate can see them.

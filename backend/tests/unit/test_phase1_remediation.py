@@ -59,7 +59,8 @@ async def _make_assessment(db: AsyncSession, profile: str = "standard") -> str:
 class TestAutomatedEvidencePersistence:
 
     @pytest.mark.asyncio
-    async def test_persist_finding_creates_scanner_output_evidence(self, db: AsyncSession):
+    @pytest.mark.parametrize("source", ["automated", "manual_import"])
+    async def test_persist_finding_creates_scanner_output_evidence(self, db: AsyncSession, source):
         """persist_finding must auto-create an Evidence record."""
         from backend.core.finding_normalizer import NormalizedFinding, persist_finding
         from backend.database.models import Evidence, EvidenceType
@@ -68,6 +69,7 @@ class TestAutomatedEvidencePersistence:
         aid = await _make_assessment(db)
         nf = NormalizedFinding(
             rule_id="test.001",
+            evidence_source=source,
             title="Test Finding",
             description="Found something",
             severity="medium",
@@ -87,6 +89,10 @@ class TestAutomatedEvidencePersistence:
         assert len(evidence_rows) >= 1
         types = {e.evidence_type for e in evidence_rows}
         assert EvidenceType.SCANNER_OUTPUT in types
+        assert evidence_rows[0].source == source
+        assert finding.discovered_by == nf.discovered_by
+        assert finding.validation_status.value == "potential"
+        assert nf.evidence in evidence_rows[0].content
 
     @pytest.mark.asyncio
     async def test_evidence_associated_with_correct_assessment(self, db: AsyncSession):

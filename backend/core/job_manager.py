@@ -131,11 +131,12 @@ class JobManager:
     ) -> None:
         try:
             await coro
+            logger.info("job=%s event=worker_returned", job_id)
         except asyncio.CancelledError:
-            logger.info("Job %s was canceled", job_id)
+            logger.info("job=%s code=JOB-CANCELED", job_id)
             raise
         except Exception as exc:
-            logger.error("Job %s raised an unhandled exception: %s", job_id, exc, exc_info=True)
+            logger.error("job=%s event=worker_failed code=JOB-WORKER exception=%s", job_id, type(exc).__name__)
         finally:
             async with self._lock:
                 self._running.pop(job_id, None)

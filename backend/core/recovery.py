@@ -41,6 +41,7 @@ async def recover_stale_jobs(db: AsyncSession) -> int:
     for job in stale_jobs:
         job.status = JobStatus.FAILED
         job.completed_at = datetime.now(timezone.utc)
+        job.configuration_snapshot = {**(job.configuration_snapshot or {}), "error_code": "JOB-INTERRUPTED"}
         job.error_message = (
             "Job was interrupted by an unclean application shutdown and could not complete."
         )
