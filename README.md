@@ -1,5 +1,17 @@
 # Vulnivity
 
+## Quick start on Windows
+
+After [first-time setup](docs/INSTALLATION.md), open PowerShell in the folder containing `start.ps1` and run
+
+```powershell
+.\start.ps1
+```
+
+Wait for `STARTUP-READY`. The browser opens [Vulnivity](http://127.0.0.1:5173/). Keep PowerShell open and press Ctrl+C there to stop both services.
+
+If you are one folder above the checkout, use `.\vulnivity\start.ps1`. See the [workspace guide](WORKSPACE_README.md#running-vulnivity) for that layout.
+
 **Recovery in progress.** External tool coverage remains unverified. See the [review guide](docs/USER_GUIDE.md), [developer notes](docs/DEVELOPER_GUIDE.md), [read-only demo](docs/DEMO_WALKTHROUGH.md) and [technical script](docs/TECHNICAL_DEMO_SCRIPT.md).
 
 ### Local-First Web Application Vulnerability Assessment and Penetration Testing Platform
