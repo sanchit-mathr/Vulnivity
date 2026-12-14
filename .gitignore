@@ -74,3 +74,9 @@ data/
 *.pdf
 *.log
 
+# Local audit and recovery documents
+/OPERATIONAL_AUDIT.md
+/RECOVERY_PHASE_1_REVIEW.md
+/RECOVERY_PLAN.md
+/REPOSITORY_RECONCILIATION_PLAN.md
+/TOOL_INTEGRATION_MATRIX.md
