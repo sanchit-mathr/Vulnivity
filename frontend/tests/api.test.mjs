@@ -78,3 +78,10 @@ test('download failures carry the global diagnostic event', async () => {
   await assert.rejects(downloadFile('/reports/missing', 'missing.pdf'), err =>
     err.code === 'HTTP-502' && err === received && err.requestId === 'req-3')
 })
+
+
+test('an empty Vite proxy error gives a local connection diagnostic', async t => {
+  globalThis.fetch = t.mock.fn(async () => new Response('', { status: 500 }))
+  await assert.rejects(api.get('/health'), error =>
+    error.code === 'CLIENT-PROXY' && error.detail.includes('start.ps1'))
+})

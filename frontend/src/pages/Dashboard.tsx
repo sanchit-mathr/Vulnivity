@@ -65,6 +65,10 @@ export default function Dashboard() {
             api.get<{ tools: ToolStatus[] }>('/tools/status'),
           ])
 
+        if ([statsData, findingsStatsData, assessmentsData, findingsData, toolsData].every(item => item.status === 'rejected')) {
+          setError('Dashboard data is unavailable. Check connection status and reload.')
+          return
+        }
         if (statsData.status === 'fulfilled') setStats(statsData.value)
         if (findingsStatsData.status === 'fulfilled') setSeverityStats(findingsStatsData.value)
         if (assessmentsData.status === 'fulfilled')

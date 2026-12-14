@@ -477,6 +477,8 @@ async def test_operation_history(client, db_session, state, exit_code, counts, e
     assert row["job_id"] == job.id and row["assessment_id"] == aid
     d = row["details"]
     assert d["status"] == expected and d["exit_code"] == exit_code
+    assert d["operation_id"] == job.configuration_snapshot["scanner_records"][0]["operation_id"]
+    assert len(d["operation_id"]) == 32
     assert d["duration_seconds"] >= 1
     assert tuple(d[k] for k in ("parsed_count", "accepted_count", "saved_count")) == counts
     assert "hidden" not in str(data)

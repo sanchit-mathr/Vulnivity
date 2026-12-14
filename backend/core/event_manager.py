@@ -3,6 +3,7 @@ Event manager — persists structured activity log entries during assessment exe
 """
 
 import logging
+from uuid import uuid4
 import re
 from datetime import datetime, timezone
 
@@ -75,6 +76,44 @@ def public_operations(job: ScanJob) -> list[dict]:
     return rows
 
 
+def record_operation(job, name, state, *, started=None, reason=None, count=None,
+               exit_code=None, error_code=None, parsed_count=None,
+               accepted_count=None, saved_count=None):
+    """Record only the adapter boundary. A returned list is not an exit status."""
+    now = datetime.now(timezone.utc)
+    snapshot = job.configuration_snapshot or {}
+    if not isinstance(error_code, str) or not re.fullmatch(r"[A-Z][A-Z0-9-]{2,49}", error_code):
+        error_code = None
+    if type(exit_code) is int and exit_code != 0 and state in {"returned", "completed"}:
+        state = "failed"
+        error_code = error_code or "OP-NONZERO-EXIT"
+        reason = reason or "Process returned a nonzero exit code."
+    if error_code is None and state in {"unavailable", "failed", "canceled", "skipped", "timed_out", "launch_failed"}:
+        error_code = "OP-" + state.upper().replace("_", "-")
+    record = {
+        "operation_id": uuid4().hex,
+        "assessment_id": job.assessment_id, "job_id": job.id,
+        "parsed_count": known_count(parsed_count), "accepted_count": known_count(accepted_count),
+        "saved_count": known_count(saved_count),
+        "scanner": name, "state": state, "source": "adapter", "error_code": error_code,
+        "started_at": started.isoformat() if started else None,
+        "completed_at": now.isoformat(),
+        "duration_seconds": (now - started).total_seconds() if started else None,
+        "reason": public_message(reason) if reason else None,
+        "exit_code": exit_code if type(exit_code) is int else None,
+        "result_count": known_count(count),
+    }
+    audit_operation(job, record, now)
+    logger.log(logging.WARNING if error_code else logging.INFO,
+               "assessment=%s job=%s operation=%s operation_id=%s status=%s code=%s exit=%s count=%s duration_s=%s parsed=%s accepted=%s saved=%s",
+               job.assessment_id, job.id, name, record["operation_id"], state, error_code or "-", record["exit_code"],
+               record["result_count"], record["duration_seconds"], record["parsed_count"],
+               record["accepted_count"], record["saved_count"])
+    job.configuration_snapshot = {
+        **snapshot, "scanner_records": [*snapshot.get("scanner_records", []), record],
+    }
+
+
 def audit_operation(job: ScanJob, record: dict, timestamp: datetime) -> None:
     """Persist an existing operation outcome in the same transaction as its job."""
     session = object_session(job) if isinstance(job, ScanJob) else None
@@ -84,7 +123,7 @@ def audit_operation(job: ScanJob, record: dict, timestamp: datetime) -> None:
     severity = (EventSeverity.ERROR if status in {"failed", "timed_out", "launch_failed"} else
                 EventSeverity.WARNING if record["error_code"] else EventSeverity.INFO)
     details = {key: record.get(key) for key in (
-        "duration_seconds", "exit_code", "result_count", "error_code", "started_at",
+        "operation_id", "duration_seconds", "exit_code", "result_count", "error_code", "started_at",
         "parsed_count", "accepted_count", "saved_count", "completed_at",
     )}
     details.update(tool=record["scanner"], status=status)

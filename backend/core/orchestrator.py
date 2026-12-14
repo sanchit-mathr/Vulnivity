@@ -15,8 +15,7 @@ Coordinates the sequential assessment phases:
 Each phase creates a ScanJob record, updates its status, writes activity logs,
 and checks for cancellation between phases.
 
-The orchestrator never talks to the database directly — it uses the session
-passed in from the job coroutine. All subprocess work goes through ToolManager.
+The orchestrator uses the job session. EventManager handles activity records.
 """
 
 import asyncio
@@ -26,7 +25,9 @@ from datetime import datetime, timezone
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.config import settings
-from backend.core.event_manager import EventManager, audit_operation, known_count, mapping_summary, public_message
+from backend.core.event_manager import (
+    EventManager, mapping_summary, public_message, record_operation as _operation,
+)
 from backend.core.scope_manager import ScopeManager, ScopeValidationError
 from backend.core.target_validator import TargetValidator
 from backend.database.models import (
@@ -79,44 +80,6 @@ async def _update_job(
         }.get(status, "JOB-UNCLASSIFIED")
         job.configuration_snapshot = {**(job.configuration_snapshot or {}), "error_code": code}
     await db.flush()
-
-
-def _operation(job, name, state, *, started=None, reason=None, count=None,
-               exit_code=None, error_code=None, parsed_count=None,
-               accepted_count=None, saved_count=None):
-    """Record only the adapter boundary. A returned list is not an exit status."""
-    now = datetime.now(timezone.utc)
-    snapshot = job.configuration_snapshot or {}
-    import re
-    if not isinstance(error_code, str) or not re.fullmatch(r"[A-Z][A-Z0-9-]{2,49}", error_code):
-        error_code = None
-    if type(exit_code) is int and exit_code != 0 and state in {"returned", "completed"}:
-        state = "failed"
-        error_code = error_code or "OP-NONZERO-EXIT"
-        reason = reason or "Process returned a nonzero exit code."
-    if error_code is None and state in {"unavailable", "failed", "canceled", "skipped", "timed_out", "launch_failed"}:
-        error_code = "OP-" + state.upper().replace("_", "-")
-    record = {
-        "assessment_id": job.assessment_id, "job_id": job.id,
-        "parsed_count": known_count(parsed_count), "accepted_count": known_count(accepted_count),
-        "saved_count": known_count(saved_count),
-        "scanner": name, "state": state, "source": "adapter", "error_code": error_code,
-        "started_at": started.isoformat() if started else None,
-        "completed_at": now.isoformat(),
-        "duration_seconds": (now - started).total_seconds() if started else None,
-        "reason": public_message(reason) if reason else None,
-        "exit_code": exit_code if type(exit_code) is int else None,
-        "result_count": known_count(count),
-    }
-    audit_operation(job, record, now)
-    logger.log(logging.WARNING if error_code else logging.INFO,
-               "assessment=%s job=%s operation=%s status=%s code=%s exit=%s count=%s duration_s=%s parsed=%s accepted=%s saved=%s",
-               job.assessment_id, job.id, name, state, error_code or "-", record["exit_code"],
-               record["result_count"], record["duration_seconds"], record["parsed_count"],
-               record["accepted_count"], record["saved_count"])
-    job.configuration_snapshot = {
-        **snapshot, "scanner_records": [*snapshot.get("scanner_records", []), record],
-    }
 
 
 async def _record_exception(job, events, name, started, exc):

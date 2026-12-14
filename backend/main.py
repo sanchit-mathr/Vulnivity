@@ -22,7 +22,7 @@ from backend.core.logging_config import configure_logging, request_id
 from backend.core.event_manager import public_message
 from backend.core.job_manager import get_job_manager
 from backend.core.rate_limiter import RateLimitMiddleware
-from backend.database.database import init_db, AsyncSessionLocal
+from backend.database.database import init_db, AsyncSessionLocal, engine
 
 logger = logging.getLogger("Vulnivity.main")
 
@@ -56,13 +56,15 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     if recovered:
         logger.warning("Recovered %d stale job(s) from previous session", recovered)
 
-    yield
-
-    # --- Shutdown ---
-    logger.info("Shutting down — canceling running jobs")
-    jm = get_job_manager()
-    await jm.cancel_all()
-    logger.info("Vulnivity shutting down")
+    try:
+        yield
+    finally:
+        logger.info("Shutting down - canceling running jobs")
+        try:
+            await get_job_manager().cancel_all()
+        finally:
+            await engine.dispose()
+        logger.info("Vulnivity shutting down")
 
 
 def create_app() -> FastAPI:

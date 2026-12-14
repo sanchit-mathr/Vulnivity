@@ -33,11 +33,23 @@ The script will:
 
 ### 3. Start the application
 
-Open two terminal windows.
+From the application directory containing `start.ps1`, run:
+
+```powershell
+.\start.ps1
+```
+
+Leave this terminal open. Ctrl+C shuts down the API and the frontend it started. Use `-NoBrowser` for manual navigation. Normal startup runs migrations and stale-job recovery against the configured database.
+
+Run `.\start.ps1 -Check` for isolated verification. This creates a temporary SQLite database, runs migrations, checks direct and proxied health including database status, loads the HTML and frontend entry module, and shuts down without opening a browser. It does not authenticate, submit jobs or verify external tools.
+
+The launcher reads `APP_HOST` (default `::1`), `APP_PORT` (8000) and `FRONTEND_PORT` (5173) from the root .env and environment. Use literal loopback addresses. Keep `ZAP_PORT` (8080) separate. The launcher leaves existing services alone. If you see STARTUP-PORT, check the named port for another listener. STARTUP-CONFLICT means two configured ports match. STARTUP-VITE means the frontend dependencies are missing or Vite exited. CLIENT-PROXY means a frontend request failed before receiving a structured API response. Check the terminal and data/logs/vulnivity.log.
+
+For manual development with backend auto-reload, open two terminal windows.
 
 **Terminal 1 — Backend (port 8000 on IPv6 loopback):**
 ```powershell
-.\.venv\Scripts\python.exe scripts\run_local.py --port 8000 --reload
+.\.venv\Scripts\python.exe scripts\run_local.py --reload
 ```
 
 **Terminal 2 — Frontend:**

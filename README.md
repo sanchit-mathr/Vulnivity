@@ -392,43 +392,35 @@ configuration keys.
 
 ## Running Vulnivity
 
-Open two terminal windows from the project root.
+### Windows PowerShell
 
-### Terminal 1: Backend
+After setup, open PowerShell in the application directory containing `start.ps1` and run
 
-**Windows:**
-
-``` powershell
-.\.venv\Scripts\python.exe scripts\run_local.py --port 8000 --reload
+```powershell
+.\start.ps1
 ```
 
-**Linux:**
+Wait for `STARTUP-READY`. The launcher starts FastAPI and Vite, checks the database and frontend proxy, then opens [Vulnivity](http://127.0.0.1:5173/). Keep the terminal open. Press Ctrl+C there to stop both services.
 
-``` bash
-.venv/bin/python scripts/run_local.py --reload
-```
+| Command | Purpose |
+| --- | --- |
+| `.\start.ps1 -NoBrowser` | Start both services and open the URL yourself, including in an in-app browser. |
+| `.\start.ps1 -Check` | Test startup with a temporary database and shut down automatically. Stop any running instance first. |
 
-The backend binds to the configured local host. The documented default
-is `127.0.0.1`. The API documentation is available at:
+A healthy login page shows **API connected · Database healthy**. If your session expired, sign in again. You can also check the [proxied health response](http://127.0.0.1:5173/api/v1/health) and [API documentation](http://[::1]:8000/api/docs).
 
-``` text
-http://[::1]:8000/api/docs
-```
+The default API address is `[::1]:8000`. Vite listens on `127.0.0.1:5173`. Port 8080 is reserved for ZAP. To change ports, edit `APP_PORT` and `FRONTEND_PORT` in the application root `.env` and restart both services. If you see `STARTUP-PORT`, check for an existing instance before starting another.
 
-If you use a different backend port, use that port in the URL.
+### Manual development with backend reload
 
-### Terminal 2: Frontend
+Use two terminals in the application directory with the launcher stopped. In the first, run `.\.venv\Scripts\python.exe scripts\run_local.py --reload` on Windows or `.venv/bin/python scripts/run_local.py --reload` on Linux. In the second, run
 
-``` bash
+```sh
 cd frontend
 npm run dev
 ```
 
-Open the frontend in your browser:
-
-``` text
-http://127.0.0.1:5173
-```
+Open [the frontend](http://127.0.0.1:5173/).
 
 ------------------------------------------------------------------------
 

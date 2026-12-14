@@ -1,3 +1,4 @@
+import ApplicationHealth from '../components/ApplicationHealth'
 import { api } from '../services/api'
 import { useState } from 'react'
 import { ShieldCheck } from 'lucide-react'
@@ -38,6 +39,7 @@ export default function Login({ onLogin }: Props) {
           </div>
           <h1 className="text-2xl font-bold text-white">Vulnivity</h1>
           <p className="text-sm text-gray-500 mt-1">Sign in to continue</p>
+          <div className="mt-2"><ApplicationHealth /></div>
         </div>
 
         <form onSubmit={submit} className="card space-y-4">

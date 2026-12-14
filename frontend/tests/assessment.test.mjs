@@ -108,3 +108,15 @@ test('activity outcomes preserve missing values and separate filtering from zero
     }
   } finally { await server.close() }
 })
+
+
+test('service health distinguishes lost API and database failure', async () => {
+  const server = await createServer({ server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true }, appType: 'custom' })
+  try {
+    const { HealthNotice } = await server.ssrLoadModule('/src/components/ApplicationHealth.tsx')
+    for (const [state, text] of [['online', 'Database healthy'], ['offline', 'CLIENT-OFFLINE'], ['database', 'DB-HEALTH']]) {
+      assert.ok(renderToStaticMarkup(React.createElement(HealthNotice, { state })).includes(text))
+    }
+  } finally { await server.close() }
+})

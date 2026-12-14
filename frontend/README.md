@@ -1,4 +1,20 @@
-# React + TypeScript + Vite
+# Vulnivity frontend
+
+### Start the full application on Windows
+
+After [setup](../docs/INSTALLATION.md), run this command from the `frontend` directory.
+
+```powershell
+..\start.ps1
+```
+
+Wait for `STARTUP-READY`. Open [Vulnivity](http://127.0.0.1:5173/) if needed. Keep the terminal open and press Ctrl+C to stop both services. Use `..\start.ps1 -NoBrowser` to open the page manually or `..\start.ps1 -Check` to verify startup with a disposable database and exit.
+
+### Frontend-only development
+
+Use `npm run dev` here only when the API is already running separately. Vite reads the application root `.env` and proxies `/api` to `APP_HOST` and `APP_PORT` (default `[::1]:8000`). Its default port is 5173. See the [full launch guide](../README.md#running-vulnivity) for manual startup and troubleshooting.
+
+## React + TypeScript + Vite
 
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 

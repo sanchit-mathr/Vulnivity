@@ -1,3 +1,4 @@
+import ApplicationHealth from '../ApplicationHealth'
 import { Outlet } from 'react-router-dom'
 import Sidebar from '../navigation/Sidebar'
 
@@ -11,6 +12,7 @@ export default function Layout({ onLogout }: Props) {
       <Sidebar onLogout={onLogout} />
       <main className="flex-1 overflow-y-auto">
         <div className="p-6">
+          <div className="mb-3"><ApplicationHealth /></div>
           <Outlet />
         </div>
       </main>

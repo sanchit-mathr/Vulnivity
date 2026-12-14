@@ -5,7 +5,7 @@ import type { LogEntry, ProgressSnapshot } from '../../services/progressService'
 interface Row extends LogEntry {
   phase: string | null
   tool: string | null
-  details: { parsed_count?: number | null; accepted_count?: number | null; saved_count?: number | null; error_code?: string; duration_seconds?: number; result_count?: number; exit_code?: number; status?: string } | null
+  details: { operation_id?: string; parsed_count?: number | null; accepted_count?: number | null; saved_count?: number | null; error_code?: string; duration_seconds?: number; result_count?: number; exit_code?: number; status?: string } | null
 }
 interface Page { items: Row[]; has_more: boolean }
 interface Props {
@@ -71,6 +71,7 @@ export function OperationOutcome({ row }: { row: Row }) {
         {' · Duration ' + (d?.duration_seconds == null ? 'unknown' : d.duration_seconds.toFixed(2) + ' s')}
         {d?.result_count != null && ' · Returned ' + d.result_count}
       </p>
+      {d?.operation_id && <code className="select-all text-xs text-gray-400">Operation {d.operation_id}</code>}
       <p>{d?.error_code && <code>{d.error_code} · </code>}{row.message}</p>
     </div>
   )

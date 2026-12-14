@@ -69,7 +69,10 @@ async function send(
         detail = json.detail.map((issue: { msg: string }) => issue.msg).join(', ') || detail
       }
     } catch {
-      // Non-JSON proxy failures still carry the HTTP status.
+      if ([500, 502, 503, 504].includes(response.status) && !requestId && !response.headers.has('X-Error-Code')) {
+        code = 'CLIENT-PROXY'
+        detail = 'The local API did not respond through Vite. Check the start.ps1 terminal and configured ports.'
+      }
     }
     if (response.status === 401 && !login) {
       localStorage.removeItem(TOKEN_KEY)

@@ -74,6 +74,15 @@ class JobManager:
                 name=f"job-{job_id}",
             )
             self._running[job_id] = task
+
+            # A task canceled before its first tick never enters the worker's finally.
+            def release_unstarted(done: asyncio.Task) -> None:
+                if self._running.get(job_id) is done:
+                    self._running.pop(job_id)
+                    coro.close()
+                    logger.info("job=%s code=JOB-CANCELED stage=before_start", job_id)
+
+            task.add_done_callback(release_unstarted)
             logger.info("Job %s submitted (%d running)", job_id, len(self._running))
             return True
 
@@ -117,7 +126,7 @@ class JobManager:
 
         # Give tasks a moment to complete their cancellation handlers
         if self._running:
-            await asyncio.gather(*self._running.values(), return_exceptions=True)
+            await asyncio.gather(*list(self._running.values()), return_exceptions=True)
         logger.info("All jobs canceled")
 
     # ------------------------------------------------------------------
