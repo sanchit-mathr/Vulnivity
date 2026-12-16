@@ -1,5 +1,7 @@
 # LVAPT / Vulnivity â€” Comprehensive Technical Documentation
 
+> Historical technical walkthrough. Configuration, routes and commands below describe an earlier implementation. Use the [current documentation index](docs/INDEX.md) for installation, API behavior, storage and verification on `dev2`.
+
 > **Document scope:** This document describes the project as it exists on disk.
 > Every file, function, class, and configuration key referenced here has been verified against
 > the actual source code. Where something could not be fully verified or is incomplete,
@@ -210,1532 +212,467 @@ backend/
 â”‚   â”‚   â””â”€â”€ finding_repo.py             â† FindingRepository (CRUD + severity stats)
 â”‚   â””â”€â”€ migrations/                     â† Alembic migrations directory (empty)
 â”‚
-â”œâ”€â”€ resources/
-â”‚   â”œâ”€â”€ owasp_mappings/
-â”‚   â”‚   â”œâ”€â”€ owasp_top10_2021.json       â† OWASP Top 10 2021 category definitions
-â”‚   â”‚   â””â”€â”€ owasp_top10_2025.json       â† OWASP Top 10 2025 category definitions
-â”‚   â”œâ”€â”€ vulnerability_rules/
-â”‚   â”‚   â””â”€â”€ tech_signatures.json        â† Technology fingerprinting rules
-â”‚   â”œâ”€â”€ remediation_catalog/            â† Empty directory
-â”‚   â””â”€â”€ schemas/                        â† Empty directory
-â”‚
-â””â”€â”€ tests/
-    â”œâ”€â”€ conftest.py
-    â”œâ”€â”€ fixtures/                       â† Empty directory
-    â”œâ”€â”€ integration/
-    â”‚   â”œâ”€â”€ test_assessments_api.py
-    â”‚   â”œâ”€â”€ test_phase2_api.py
-    â”‚   â”œâ”€â”€ test_phase3_api.py
-    â”‚   â””â”€â”€ test_phase5_api.py
-    â”œâ”€â”€ security/
-    â”‚   â”œâ”€â”€ test_command_injection.py
-    â”‚   â”œâ”€â”€ test_path_traversal.py
-    â”‚   â””â”€â”€ test_ssrf_protection.py
-    â””â”€â”€ unit/
-        â”œâ”€â”€ test_adapters.py
-        â”œâ”€â”€ test_cookie_assessment.py
-        â”œâ”€â”€ test_cve_intelligence.py
-        â”œâ”€â”€ test_evidence_manager.py
-        â”œâ”€â”€ test_finding_normalizer.py
-        â”œâ”€â”€ test_job_manager.py
-        â”œâ”€â”€ test_pdf_generator.py
-        â”œâ”€â”€ test_rate_limiter.py
-        â”œâ”€â”€ test_scope_manager.py
-        â”œâ”€â”€ test_security_headers.py
-        â”œâ”€â”€ test_target_validator.py
-        â””â”€â”€ test_technology_detection.py
-```
-
-### 2.2 Configuration
-
-```
-config/
-â”œâ”€â”€ settings.yaml        â† Reference values (not runtime-loaded by default)
-â”œâ”€â”€ scan_profiles.yaml   â† Three scan profile definitions: passive / standard / comprehensive
-â”œâ”€â”€ severity.yaml        â† Severity scoring guidance
-â””â”€â”€ tool_config.yaml     â† External tool paths, timeouts, approved Nuclei tags
-```
-
-**Note:** The YAML files in `config/` are reference documents, not runtime-loaded configuration. The actual runtime settings are loaded by `backend/config.py` via `pydantic-settings` from environment variables or the `.env` file. The YAML files document the intended defaults.
-
-### 2.3 Data
-
-```
-data/
-â”œâ”€â”€ database/
-â”‚   â”œâ”€â”€ Vulnivity.db     â† Primary SQLite database (default name from config.py)
-â”‚   â”œâ”€â”€ Hacktivity.db    â† Legacy or alternate database name (not currently referenced)
-â”‚   â””â”€â”€ localvapt.db     â† Leftover from earlier naming; not referenced in code
-â”œâ”€â”€ evidence/            â† Assessment evidence files (screenshots, HTTP captures, notes)
-â”œâ”€â”€ logs/
-â”‚   â”œâ”€â”€ Vulnivity.log    â† Rotating application log
-â”‚   â”œâ”€â”€ Hacktivity.log   â† Legacy log file
-â”‚   â””â”€â”€ localvapt.log    â† Legacy log file
-â”œâ”€â”€ reports/             â† Generated PDF reports (organized by assessment_code)
-â””â”€â”€ temporary/           â† Scratch space for in-progress operations
-```
-
-### 2.4 Docs
-
-```
-docs/
-â”œâ”€â”€ API.md               â† Complete REST API reference with examples
-â”œâ”€â”€ ARCHITECTURE.md      â† System architecture overview with component diagram
-â”œâ”€â”€ IMPLEMENTATION_PLAN.md â† Phase-by-phase build plan
-â”œâ”€â”€ INSTALLATION.md      â† Full installation guide
-â””â”€â”€ SECURITY_MODEL.md    â† Security controls, SSRF protections, safety model
-```
-
-### 2.5 Frontend
-
-```
-frontend/
-â”œâ”€â”€ index.html           â† Vite entry HTML
-â”œâ”€â”€ package.json         â† npm dependencies and scripts
-â”œâ”€â”€ package-lock.json    â† Locked dependency tree
-â”œâ”€â”€ vite.config.ts       â† Vite config: port 5173, proxy /api â†’ [::1]:8000
-â”œâ”€â”€ tailwind.config.js   â† Tailwind CSS configuration
-â”œâ”€â”€ postcss.config.js    â† PostCSS configuration
-â”œâ”€â”€ tsconfig.json        â† TypeScript project references config
-â”œâ”€â”€ tsconfig.app.json    â† TypeScript config for app source
-â”œâ”€â”€ tsconfig.node.json   â† TypeScript config for Vite config file
-â”œâ”€â”€ eslint.config.js     â† ESLint configuration
-â”œâ”€â”€ README.md            â† Default Vite+React README (generic)
-â”œâ”€â”€ dist/                â† Production build output
-â”‚   â”œâ”€â”€ index.html
-â”‚   â””â”€â”€ assets/
-â”‚       â”œâ”€â”€ index-BzQnlHUm.js
-â”‚       â””â”€â”€ index-Ce0IdFWv.css
-â”œâ”€â”€ public/vite.svg      â† Vite logo (default asset)
-â””â”€â”€ src/
-    â”œâ”€â”€ main.tsx                       â† React DOM root render
-    â”œâ”€â”€ App.tsx                        â† BrowserRouter + all Route definitions
-    â”œâ”€â”€ App.css                        â† Minimal global overrides
-    â”œâ”€â”€ index.css                      â† Tailwind directives
-    â”œâ”€â”€ vite-env.d.ts                  â† Vite TypeScript env declarations
-    â”œâ”€â”€ assets/react.svg               â† Default React logo asset
-    â”œâ”€â”€ styles/globals.css             â† Extended Tailwind component classes
-    â”œâ”€â”€ types/index.ts                 â† All TypeScript type definitions
-    â”œâ”€â”€ components/
-    â”‚   â”œâ”€â”€ layout/Layout.tsx          â† Shell: Sidebar + <Outlet />
-    â”‚   â”œâ”€â”€ navigation/Sidebar.tsx     â† Left navigation bar
-    â”‚   â”œâ”€â”€ common/
-    â”‚   â”‚   â”œâ”€â”€ EmptyState.tsx         â† Empty-state display component
-    â”‚   â”‚   â”œâ”€â”€ LoadingSpinner.tsx     â† Spinner indicator
-    â”‚   â”‚   â”œâ”€â”€ SeverityBadge.tsx      â† Colored severity label
-    â”‚   â”‚   â””â”€â”€ StatusBadge.tsx        â† Assessment/job status label
-    â”‚   â”œâ”€â”€ assessments/               â† Empty directory (unused)
-    â”‚   â”œâ”€â”€ charts/                    â† Empty directory (unused)
-    â”‚   â”œâ”€â”€ dashboard/                 â† Empty directory (unused)
-    â”‚   â”œâ”€â”€ findings/                  â† Empty directory (unused)
-    â”‚   â””â”€â”€ reports/                   â† Empty directory (unused)
-    â”œâ”€â”€ hooks/                         â† Empty directory (no custom hooks yet)
-    â”œâ”€â”€ utils/                         â† Empty directory (no utilities yet)
-    â”œâ”€â”€ pages/
-    â”‚   â”œâ”€â”€ Dashboard.tsx              â† Stats + recent assessments + tool status
-    â”‚   â”œâ”€â”€ Assessments.tsx            â† Assessment list + search + status filter
-    â”‚   â”œâ”€â”€ NewAssessment.tsx          â† Multi-field form to create an assessment
-    â”‚   â”œâ”€â”€ AssessmentDetails.tsx      â† Detail view + live scan progress + WebSocket
-    â”‚   â”œâ”€â”€ Reconnaissance.tsx         â† Assets / endpoints / technologies display
-    â”‚   â”œâ”€â”€ Findings.tsx               â† Finding list with filters
-    â”‚   â”œâ”€â”€ FindingDetail.tsx          â† Full finding detail + validate/retest
-    â”‚   â”œâ”€â”€ NewFinding.tsx             â† Manual finding creation form
-    â”‚   â”œâ”€â”€ Reports.tsx                â† Report list + generate + download
-    â”‚   â”œâ”€â”€ Tools.tsx                  â† External tool availability display
-    â”‚   â””â”€â”€ Settings.tsx               â† Application settings form
-    â””â”€â”€ services/
-        â”œâ”€â”€ api.ts                     â† Base fetch wrapper; throws ApiError
-        â”œâ”€â”€ assessmentService.ts       â† Assessment CRUD + startScan
-        â”œâ”€â”€ findingService.ts          â† Finding CRUD + severity stats
-        â”œâ”€â”€ progressService.ts         â† Progress polling + WebSocket subscribe
-        â””â”€â”€ reconService.ts            â† Assets/endpoints/technologies API calls
-```
-
-### 2.6 Scripts
-
-```
-scripts/
-â”œâ”€â”€ setup_windows.ps1      â† Full Windows setup: venv + pip + npm + DB init + .env copy
-â”œâ”€â”€ setup_linux.sh         â† Full Linux setup (same as above for bash)
-â”œâ”€â”€ run_local.py           â† Starts uvicorn on the configured host:port
-â”œâ”€â”€ initialize_database.py â† Creates all tables + seeds default app_settings rows
-â”œâ”€â”€ check_tools.py         â† Prints a table of external tool availability using Rich
-â”œâ”€â”€ check_db.py            â† Quick DB dump: last 5 assessments, 15 jobs, 10 logs
-â””â”€â”€ dev_config_test.py     â† Development helper (not part of setup flow)
-â”‚   dev_probe_test.py      â† Development helper for testing HTTP probing
-```
-
----
-
-## 3. Backend
-
-### 3.1 Architecture
-
-The backend is a **single-process, async FastAPI application** built on `uvicorn`. It is single-process by design â€” the application is local-first and not designed for concurrent users. All database I/O is `async` via `aiosqlite`. All subprocess work (external tools) is `async` via `asyncio.create_subprocess_exec`.
-
-The backend is structured in layers:
-
-```
-API Routes  â†’  Repositories  â†’  Database (SQLite)
-    â†“                 â†‘
-Core Services  â†  Assessment Modules  â†  Integrations (tool adapters)
-```
-
-No route handler queries the database directly. All database access flows through repositories. Business logic lives in core services and modules; routes only handle HTTP concerns.
-
-### 3.2 Main Entry Point
-
-**File:** `backend/main.py`
-
-The `create_app()` function:
-
-1. Creates the `FastAPI` instance with metadata (`title`, `version`, `docs_url`, etc.).
-2. Adds `CORSMiddleware` restricted to `cors_origins` from settings (default: `localhost:5173`).
-3. Adds `RateLimitMiddleware` (300 requests per 60 seconds per IP).
-4. Registers all 12 routers at the `/api/v1` prefix.
-5. Registers a global exception handler that returns `500` JSON on any unhandled exception.
-
-The `lifespan` async context manager runs at startup and shutdown:
-
-**Startup:**
-- Calls `settings.ensure_directories()` to create `data/`, `data/evidence/`, `data/reports/`, `data/logs/`, `data/temporary/`, `data/database/`.
-- Calls `configure_logging()` to set up rotating file + console logging.
-- Calls `init_db()` to create all SQLAlchemy tables that don't exist yet.
-- Calls `recover_stale_jobs()` to mark any `RUNNING` assessments/jobs as `FAILED` (crash recovery).
-
-**Shutdown:**
-- Calls `jm.cancel_all()` on the `JobManager` singleton to cancel all running asyncio tasks.
-
-The `app = create_app()` module-level call creates the app object that uvicorn imports.
-
-### 3.3 Configuration
-
-**File:** `backend/config.py`
-
-The `Settings` class inherits from `pydantic_settings.BaseSettings`. It reads from:
-1. Environment variables.
-2. The `.env` file at `Hacktivity/.env` (looked up relative to `config.py`'s location: `BASE_DIR / ".env"`).
-
-Key settings and their defaults:
-
-| Setting | Default | Purpose |
-|---------|---------|---------|
-| `app_name` | `"Vulnivity"` | Application name shown in API metadata |
-| `app_host` | `"::1"` | IPv6 loopback |
-| `app_port` | `8000` | Backend HTTP and WebSocket port |
-| `debug` | `False` | SQLAlchemy echo + FastAPI debug mode |
-| `secret_key` | `"dev-secret-key-change-in-production"` | Used by `python-jose` if auth is added |
-| `database_url` | `sqlite+aiosqlite:///â€¦/data/database/Vulnivity.db` | SQLAlchemy async DSN |
-| `cors_origins` | `["http://localhost:5173", "http://127.0.0.1:5173"]` | Allowed frontend origins |
-| `default_scan_profile` | `"passive"` | Default when creating an assessment |
-| `max_concurrent_jobs` | `2` | Maximum parallel background scan tasks |
-| `max_scan_duration_seconds` | `3600` | Hard timeout per assessment (not yet enforced in orchestrator) |
-| `request_rate_limit` | `10` | Outbound HTTP requests per second per assessment |
-| `max_crawl_depth` | `3` | Katana crawl depth limit |
-| `max_discovered_urls` | `500` | Maximum endpoints stored per assessment |
-| `nvd_api_key` | `""` | Optional NVD API key for higher rate limits |
-| `cve_cache_ttl_hours` | `24` | TTL for NVD/CISA cache files |
-| `log_level` | `"INFO"` | Python logging level |
-
-The Vite proxy uses IPv6 loopback to separate API traffic from other IPv4 services.
-
-### 3.4 Database Layer
-
-**File:** `backend/database/database.py`
-
-- Uses `sqlalchemy.ext.asyncio.create_async_engine` with `aiosqlite`.
-- `AsyncSessionLocal` is an `async_sessionmaker` that produces `AsyncSession` objects.
-- `get_db()` is a FastAPI `Depends`-compatible generator that provides one session per request, commits on success, rolls back on exception, and closes in `finally`.
-- `init_db()` runs `Base.metadata.create_all` inside an engine connection â€” creates all tables that do not yet exist on startup.
-
-**File:** `backend/database/models.py`
-
-Defines all SQLAlchemy ORM models and Python enumerations. All primary keys are UUID strings generated by `str(uuid.uuid4())`. All timestamps are UTC-aware `datetime` objects.
-
-| Table | Purpose |
-|-------|---------|
-| `assessments` | One row per VAPT engagement |
-| `scope_entries` | Authorized domains/hosts/IPs/exclusions per assessment |
-| `scan_jobs` | Records of each phase execution (one row per phase per scan) |
-| `assets` | Discovered hosts, subdomains, network services |
-| `endpoints` | Discovered URLs and HTTP routes |
-| `technologies` | Detected software and versions |
-| `findings` | Normalized vulnerability records |
-| `evidence` | Evidence file metadata linked to findings |
-| `remediations` | One-to-one remediation tracking per finding |
-| `coverage_entries` | OWASP category coverage tracking |
-| `reports` | Generated PDF report metadata and versioning |
-| `activity_logs` | Structured assessment timeline events |
-| `app_settings` | Key-value application configuration store |
-
-**Files:** `backend/database/repositories/assessment_repo.py`, `finding_repo.py`
-
-Both repositories follow the same pattern: instantiated with an `AsyncSession`, expose `create`, `get_by_id`, `get_all`, `update`, `delete`, and aggregation methods (`get_stats`, `get_severity_stats`). No raw SQL â€” all queries use SQLAlchemy's `select()` builder.
-
-### 3.5 Core Services
-
-#### JobManager (`backend/core/job_manager.py`)
-
-A singleton (created by `get_job_manager()` on first call) that manages asyncio background tasks:
-
-- Maintains a dict `_running: {job_id: asyncio.Task}`.
-- `submit(job_id, coroutine)` â€” creates an asyncio task and enforces the `max_concurrent_jobs` limit. Returns `False` if the limit is reached.
-- `cancel(job_id)` â€” calls `task.cancel()` on the asyncio task.
-- `cancel_all()` â€” called on application shutdown; cancels every running task.
-- `_run_with_cleanup(job_id, coro)` â€” wrapper that removes the task from `_running` in its `finally` block, so the dict stays clean regardless of success/failure/cancellation.
-
-#### AssessmentOrchestrator (`backend/core/orchestrator.py`)
-
-One instance per assessment run. Instantiated by `scans.py` with the assessment ID and a `db_session_factory` (the `AsyncSessionLocal` callable from `database.py`). Its `run()` method is the coroutine submitted to `JobManager`.
-
-The orchestrator runs nine phases in a fixed sequence:
-
-| Phase | Implementation |
-|-------|---------------|
-| 1. Scope Validation | `TargetValidator` + `ScopeManager`; raises `ScopeValidationError` to abort the whole assessment |
-| 2. Reconnaissance | `SubdomainDiscovery` + `probe_host()` via `HttpxAdapter` |
-| 3. Technology Detection | `detect_from_headers()` + `detect_from_httpx_output()` |
-| 4. Endpoint Mapping | `map_endpoints()` via `robots.txt` + `sitemap.xml` + `KatanaAdapter` |
-| 5. Configuration Assessment | security headers, cookies, CORS, redirects, information disclosure |
-| 6. Vulnerability Assessment | **Raises `PhaseSkipped`** â€” ZAP/Nuclei not yet wired to the orchestrator |
-| 7. Result Normalization | Counts assets, endpoints, technologies; logs summary |
-| 8. Validation Review | Logs that findings are ready for manual review |
-| 9. Assessment Completion | Updates assessment status to `COMPLETED` |
-
-For each phase, the orchestrator creates a `ScanJob` row in the database, marks it `RUNNING`, calls the phase method, marks it `COMPLETED` (or `FAILED`/`SKIPPED`), and **commits after each phase** so the UI sees live progress during polling.
-
-Cancellation is checked between phases by re-reading the assessment's `status` from the database. This allows the UI to cancel a running scan by updating the status to `CANCELED` via `POST /scans/{job_id}/cancel`.
-
-**`PhaseSkipped` exception:** When a phase raises `PhaseSkipped`, the job is marked `SKIPPED` and execution continues to the next phase. This is how incomplete phases (like the ZAP/Nuclei phase 6) are handled gracefully.
-
-**`ScopeValidationError` exception:** Only raised in Phase 1. This is the one "fatal" exception â€” it marks the job `FAILED`, logs the error, and stops the entire assessment. No other phase can abort the full run.
-
-#### ScopeManager (`backend/core/scope_manager.py`)
-
-Validates whether a URL is within the authorized scope for an assessment. Takes a list of scope entry dicts (from the database snapshot). Supports:
-
-- Domain suffix matching (`example.com` matches `sub.example.com`).
-- Exact hostname matching.
-- IP address matching.
-- CIDR range matching.
-- Path exclusions.
-- Explicit host exclusions.
-
-`validate_url(url)` raises `ScopeValidationError` if out of scope; `is_in_scope(url)` returns a boolean.
-
-The scope is "snapshotted" at scan start â€” changes made to scope entries during a running scan are not reflected until a new scan is started.
-
-#### TargetValidator (`backend/core/target_validator.py`)
-
-Validates the primary target URL structure before scanning:
-
-- Scheme must be `http` or `https`.
-- Hostname must be non-empty.
-- Blocks access to cloud metadata endpoints (`169.254.169.254`, `metadata.google.internal`).
-- Resolves the hostname via `socket.getaddrinfo`.
-- Warns (but does not block) if the resolved IP is in a private range (RFC 1918, loopback, link-local).
-- Port must be in range 1â€“65535.
-
-#### RateLimitMiddleware (`backend/core/rate_limiter.py`)
-
-Sliding-window counter keyed by client IP. Applied to all `/api/*` paths. Default: 300 requests per 60 seconds. Returns HTTP 429 if exceeded.
-
-Also provides `ScanRateLimiter` (token bucket, per-assessment) and `ScanRateLimiterRegistry` for managing per-assessment outbound request rate. The registry is not currently wired into the adapters (future work).
-
-#### EvidenceManager (`backend/core/evidence_manager.py`)
-
-Handles saving evidence files to `data/evidence/{assessment_code}/{finding_id}/`. Key behaviors:
-
-- Maximum file size: 50 MB.
-- Allowed extensions: `.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`, `.txt`, `.log`, `.xml`, `.json`, `.html`, `.pcap`.
-- Sanitizes filenames (strips path separators, allows only `[a-zA-Z0-9._-]`, max 100 chars).
-- Avoids overwriting files by appending a numeric suffix.
-- Computes SHA-256 hash and returns it for database storage.
-- Path traversal protection in `get_evidence_path()`: verifies the resolved path starts with the evidence directory.
-
-### 3.6 API Routes
-
-All routes are registered at the `/api/v1` prefix. The interactive Swagger UI is at `/api/docs` and ReDoc at `/api/redoc`.
-
-| Router prefix | File | Key endpoints |
-|---------------|------|---------------|
-| `/health` | `health.py` | `GET /health` â€” DB ping + version |
-| `/tools/status` | `tools.py` | Lists all external tool availability |
-| `/assessments` | `assessments.py` | Full CRUD; `GET /assessments/stats` |
-| `/assessments/{id}/scans` | `scans.py` | `POST` starts scan; `GET` lists jobs |
-| `/scans/{job_id}` | `scans.py` | `GET` status; `POST .../cancel`; `GET .../logs` |
-| `/assessments/{id}/scope` | `scope.py` | Scope entry CRUD; `POST .../validate` |
-| `/assessments/{id}/progress` | `progress.py` | `GET` polling; `WS /ws` WebSocket |
-| `/assessments/{id}/assets` | `reconnaissance.py` | Discovered assets |
-| `/assessments/{id}/endpoints` | `reconnaissance.py` | Discovered endpoints |
-| `/assessments/{id}/technologies` | `reconnaissance.py` | Detected technologies |
-| `/assessments/{id}/cve-summary` | `cve.py` | CVE matches for all technologies |
-| `/findings` | `findings.py` | CRUD; `POST .../validate`; `POST .../retest` |
-| `/findings/severity-stats` | `findings.py` | Count by severity |
-| `/assessments/{id}/reports` | `reports.py` | `POST` generates report |
-| `/reports` | `reports.py` | `GET` lists reports; `GET .../download`; `POST .../regenerate` |
-| `/settings` | `settings.py` | `GET`/`PUT` app settings |
-| `/cve/search` | `cve.py` | NVD keyword search |
-| `/cve/update-kev` | `cve.py` | Trigger CISA KEV update |
-
-### 3.7 Assessment Modules
-
-#### Subdomain Discovery (`backend/modules/reconnaissance/subdomain_discovery.py`)
-
-Wraps `SubfinderAdapter`. Extracts the domain from the target URL, runs Subfinder with rate limiting and timeout, parses JSONL output, and checks each discovered subdomain against the `ScopeManager`. Returns `SubdomainCandidate` dataclass instances; each has an `in_scope` flag. If Subfinder is not installed, returns an empty list with a descriptive warning (does not fail the phase).
-
-#### Live Host Detection (`backend/modules/reconnaissance/live_host_detection.py`)
-
-Wraps `HttpxAdapter`. Calls `probe_host(url)` which:
-1. Tries the projectdiscovery/httpx CLI â€” if available, runs it and parses JSONL.
-2. Falls back to the Python `httpx` library for a minimal HTTP GET.
-
-Returns `LiveHostResult` dataclass with: `reachable`, `status_code`, `title`, `webserver`, `technologies`, `response_headers`, `redirect_chain`.
-
-#### Technology Detection (`backend/modules/reconnaissance/technology_detection.py`)
-
-Performs deterministic fingerprinting:
-- `detect_from_headers(headers)` â€” matches against `Server`, `X-Powered-By`, `X-Generator`, and other header patterns.
-- `detect_from_body(html)` â€” searches body text for technology signatures.
-- `detect_from_httpx_output(asset)` â€” parses the `technologies` and `webserver` fields from httpx output.
-- `deduplicate(detections)` â€” removes duplicate technology names.
-
-Signatures are loaded from `backend/resources/vulnerability_rules/tech_signatures.json`.
-
-#### Endpoint Mapper (`backend/modules/mapping/endpoint_mapper.py`)
-
-Three discovery sources in `map_endpoints()`:
-1. `_fetch_robots()` â€” fetches `/robots.txt` and parses `Allow:` and `Disallow:` lines.
-2. `_fetch_sitemap()` â€” fetches `/sitemap.xml` and parses `<loc>` tags.
-3. `_run_katana()` â€” runs `KatanaAdapter` with crawl depth and URL limits.
-
-All discovered URLs are scope-checked before being stored. Deduplication by `{method}:{normalized_url}`.
-
-#### Security Headers (`backend/modules/vulnerability_assessment/security_headers.py`)
-
-Thirteen named rules, each with a unique ID (`SH-001` through `SH-013`), structured output including severity, confidence, OWASP mappings, CWE IDs, and remediation guidance:
-
-| Rule ID | Check |
-|---------|-------|
-| SH-001 | Missing HSTS on HTTPS |
-| SH-002 | HSTS max-age < 31536000 |
-| SH-003 | Missing Content-Security-Policy |
-| SH-004 | CSP allows `unsafe-inline` |
-| SH-005 | CSP allows `unsafe-eval` |
-| SH-006 | Missing clickjacking protection (no X-Frame-Options or CSP frame-ancestors) |
-| SH-007 | Weak X-Frame-Options value |
-| SH-008 | Missing X-Content-Type-Options |
-| SH-009 | X-Content-Type-Options not `nosniff` |
-| SH-010 | Missing Referrer-Policy |
-| SH-011 | Missing Permissions-Policy |
-| SH-012 | Server header discloses version (regex `\d+\.\d+`) |
-| SH-013 | X-Powered-By header present |
-
-#### CORS Assessment (`backend/modules/vulnerability_assessment/cors_assessment.py`)
-
-Sends HTTP GET requests with crafted `Origin` headers (`https://evil.example.com`, `null`). Checks for:
-- CORS-001: Wildcard ACAO + credentials (not exploitable but misconfigured).
-- CORS-002: Arbitrary origin reflected with credentials (high severity).
-- CORS-003: Null origin allowed with credentials.
-- CORS-004: Arbitrary origin reflected without credentials (low severity).
-
-#### CVE Intelligence
-
-**`nvd_client.py`** â€” Queries NVD API v2. Results are gzip-cached at `data/cve_cache/{keyword}.json.gz`. TTL defaults to 24 hours. Falls back to stale cache if the API is unreachable. If even stale cache is unavailable, returns an empty list (never raises).
-
-**`cisa_kev_client.py`** â€” Downloads the full CISA KEV catalog JSON. Cached locally at `data/cve_cache/cisa_kev.json`. TTL 24 hours. `is_known_exploited(cve_id)` does a dict lookup.
-
-**`cve_assessment.py`** â€” Runs NVD searches for each detected technology, then checks each CVE against the KEV catalog. Results are `CVETechResult` objects with `CVEMatch` items. All results are tagged as requiring human validation.
-
-### 3.8 Integrations (Tool Adapters)
-
-All adapters inherit from `BaseScannerAdapter` in `base_adapter.py`.
-
-**Contract:**
-- `tool_name` property
-- `_build_arguments(target, config) -> list[str]` â€” always an argument array, never `shell=True`
-- `parse_output(raw: ExecutionResult) -> list[dict]`
-- `normalize_findings(parsed) -> list[dict]`
-
-**Shared `execute()` method** in `BaseScannerAdapter`:
-1. Checks availability; returns failure result immediately if tool not found.
-2. Calls `_build_arguments()`.
-3. Runs `asyncio.create_subprocess_exec()` with `PIPE` for stdout/stderr.
-4. Applies timeout via `asyncio.wait_for()`.
-5. On timeout, kills the process.
-6. Returns `ExecutionResult(success, exit_code, stdout, stderr, duration_seconds)`.
-
-| Adapter | Tool | Output format | Notes |
-|---------|------|--------------|-------|
-| `SubfinderAdapter` | Subfinder | JSONL / plain text | Extracts `host`, `source` fields |
-| `HttpxAdapter` | projectdiscovery/httpx | JSONL | Has Python-library fallback; detects wrong httpx binary |
-| `NmapAdapter` | Nmap | XML (`-oX -`) | Parses with `xml.etree.ElementTree` |
-| `KatanaAdapter` | Katana | JSONL | Hard cap at depth=5, max_urls=1000; excludes logout/delete patterns |
-
-**ZAP adapter:** No implementation file exists. The `tool_config.yaml` and `ToolManager` reference OWASP ZAP, but `backend/integrations/` has no `zap_adapter.py`. Phase 6 of the orchestrator explicitly raises `PhaseSkipped("ZAP/Nuclei scanner integration not yet implemented")`.
-
-### 3.9 Reporting
-
-**`report_generator.py`** orchestrates the full pipeline:
-1. Creates a `Report` DB row with status `GENERATING`.
-2. Calls `build_report_data()` to collect all assessment data from the database into a `ReportData` dataclass.
-3. Determines the output path: `data/reports/{assessment_code}/{report_code}_v{N}.pdf`.
-4. Calls `generate_pdf(report_data, output_path)`.
-5. Calls `validate_report()` to verify the PDF size and structure.
-6. Computes SHA-256 hash and updates the `Report` row to status `COMPLETED`.
-
-**`pdf_generator.py`** uses ReportLab's `BaseDocTemplate` with two page templates:
-- `Cover` â€” full-page, no header/footer.
-- `Body` â€” with running header (dark navy bar, report code, classification) and footer (classification, organization, page number).
-
-Report structure for `full_technical`:
-1. Cover page
-2. Table of Contents (auto-generated from heading styles)
-3. Executive Summary
-4. Scope and Methodology
-5. Risk Summary (table of findings by severity)
-6. OWASP Coverage
-7. Detailed Findings (one section per finding)
-8. Remediation Roadmap
-9. Appendices
-
-For `executive_summary`: cover, TOC, executive summary, risk summary, remediation roadmap.
-
-The PDF uses `multiBuild()` (two passes) so the TOC can reference correct page numbers.
-
-### 3.10 Error Handling
-
-- Route handlers return `HTTPException` with specific status codes for expected errors (404, 409, 403, 422).
-- A global `@app.exception_handler(Exception)` catches everything else and returns `{"detail": "An internal error occurred. Check server logs for details."}` with status 500. The full traceback is logged.
-- Database session failures trigger rollback in `get_db()`'s exception handler.
-- Tool adapter failures return an `ExecutionResult(success=False, error=...)` â€” never raise. Callers decide what to do with failures.
-- Phase failures in the orchestrator are caught, logged, and stored as `JobStatus.FAILED` on the scan job. The assessment reaches `COMPLETED` even if individual phases fail (except `ScopeValidationError` in Phase 1 which is fatal).
-
----
-
-## 4. Frontend
-
-### 4.1 Architecture and Technologies
-
-| Technology | Version | Role |
-|-----------|---------|------|
-| React | 18.3.1 | UI framework |
-| TypeScript | 5.6.2 | Type safety |
-| Vite | 5.4.10 | Build tool and dev server |
-| Tailwind CSS | 3.4.19 | Utility-first styling |
-| React Router DOM | 7.18.6 | Client-side routing |
-| Lucide React | 1.77.0 | Icon library |
-| Axios | 1.21.1 | Listed as dependency but `api.ts` uses native `fetch` |
-
-### 4.2 Entry Point and Routing
-
-**`src/main.tsx`** renders `<App />` in `React.StrictMode` to the `#root` div in `index.html`.
-
-**`src/App.tsx`** defines all routes inside a `<BrowserRouter>`:
-
-```
-/                    â†’ Dashboard
-/assessments         â†’ Assessments list
-/assessments/new     â†’ NewAssessment form
-/assessments/:id     â†’ AssessmentDetails (progress + scan control)
-/assessments/:id/recon â†’ Reconnaissance results
-/findings            â†’ Findings list
-/findings/new        â†’ NewFinding form
-/findings/:id        â†’ FindingDetail
-/reports             â†’ Reports list
-/tools               â†’ Tools availability
-/settings            â†’ Application settings
-```
-
-All routes are wrapped in `<Layout />` which renders `<Sidebar />` on the left and `<Outlet />` (the current page) on the right.
-
-### 4.3 Layout and Navigation
-
-**`Layout.tsx`** â€” `flex h-screen` container with the `<Sidebar />` on the left and a scrollable `<main>` with `p-6` padding on the right.
-
-**`Sidebar.tsx`** â€” fixed-width left navigation with links to all pages. Uses `lucide-react` icons. The active route is highlighted using React Router's `NavLink`.
-
-### 4.4 Pages
-
-**`Dashboard.tsx`** â€” Fetches assessment stats (`/assessments/stats`), severity stats (`/findings/severity-stats`), recent assessments, recent findings, and tool availability. Displays count cards and tables. If no assessments exist, shows a "Create First Assessment" empty state.
-
-**`Assessments.tsx`** â€” Paginated list of assessments with status filter. Each row links to `AssessmentDetails`.
-
-**`NewAssessment.tsx`** â€” Multi-field form. Submits to `assessmentService.create()`. Key fields: name, organization, target URL (validated to start with `http://` or `https://`), environment, scan profile, description, authorization checkbox, OWASP standards, scope entries.
-
-**`AssessmentDetails.tsx`** â€” The most complex page. Displays:
-- Assessment metadata (target, environment, profile, authorization status).
-- Start Scan / Cancel Scan / Refresh buttons.
-- Authorization warning if `authorization_confirmed` is false.
-- Live scan progress panel (phase progress bar, per-job status dots, activity log).
-- Authorized scope entries.
-
-Uses both polling (`progressService.get()`) and WebSocket (`progressService.subscribe()`). The WebSocket is opened automatically when the assessment status is `running`. On WebSocket close (terminal status reached), it falls back to `loadAssessment()` and `loadProgress()`.
-
-**`Reconnaissance.tsx`** â€” Displays assets, endpoints, and technologies discovered for an assessment. Fetches from `/assets`, `/endpoints`, `/technologies`.
-
-**`Findings.tsx`** â€” Filterable list (by assessment, severity, validation status). Links to `FindingDetail`.
-
-**`FindingDetail.tsx`** â€” Full finding display with validate, retest, and status update actions.
-
-**`Reports.tsx`** â€” Lists reports, provides generate form (report type, prepared by, classification), and download button.
-
-**`Tools.tsx`** â€” Fetches `GET /tools/status` and displays a table of tool availability, version, and platform notes.
-
-**`Settings.tsx`** â€” Fetches `GET /settings` and allows updating values via `PUT /settings/{key}`.
-
-### 4.5 Services Layer
-
-**`src/services/api.ts`** â€” Base wrapper around `fetch`. All requests go to `/api/v1` (relative URL, proxied by Vite). Throws `ApiError(status, detail)` on non-2xx responses.
-
-**`assessmentService.ts`** â€” Wraps assessment CRUD endpoints and `startScan`.
-
-**`findingService.ts`** â€” Wraps finding CRUD and severity stats.
-
-**`progressService.ts`** uses the browser host for the progress WebSocket through the Vite proxy.
-
-**`reconService.ts`** â€” Wraps assets/endpoints/technologies endpoints.
-
-### 4.6 Type System
-
-**`src/types/index.ts`** â€” Defines TypeScript interfaces that mirror the backend Pydantic schemas: `Assessment`, `Finding`, `ScopeEntry`, `ToolStatus`, `HealthResponse`, etc. All enumerations (`AssessmentStatus`, `Severity`, etc.) are defined as TypeScript union types.
-
-### 4.7 Styling
-
-Tailwind CSS with a custom dark theme. Custom CSS classes (`.btn-primary`, `.btn-secondary`, `.btn-danger`, `.card`, etc.) are defined in `src/styles/globals.css`. The theme uses `surface-*` colors (custom Tailwind palette) and `text-accent` for highlights.
-
-### 4.8 Build
-
-```bash
-cd frontend
-npm run build        # tsc -b && vite build
-```
-
-Output goes to `frontend/dist/`. The built assets are a single `index-*.js` and `index-*.css` bundle. The backend does **not** currently serve the built frontend â€” in production deployment, a reverse proxy (nginx) or manual serving would be required. For development, the Vite dev server handles all frontend requests.
-
----
-
-## 5. Configuration
-
-### 5.1 `.env` and `backend/config.py`
-
-The only runtime configuration source the backend reads is environment variables and the `.env` file at `Hacktivity/.env`. Copy `.env.example` to `.env` and edit it.
-
-**Critical configuration that must be set for a working installation:**
-
-```ini
-APP_PORT=8000            # Must match vite.config.ts proxy target port
-SECRET_KEY=<long-random-string>   # Change from the insecure default
-DATABASE_URL=sqlite+aiosqlite:///./data/database/Vulnivity.db
-NVD_API_KEY=             # Optional; leave blank for anonymous NVD access (rate-limited)
-```
-
-**Tool paths** â€” Leave blank to find the tool in `PATH`. Set if tools are installed in non-standard locations:
-
-```ini
-NMAP_EXECUTABLE=
-SUBFINDER_EXECUTABLE=
-HTTPX_EXECUTABLE=
-KATANA_EXECUTABLE=
-ZAP_EXECUTABLE=
-NUCLEI_EXECUTABLE=
-TESTSSL_EXECUTABLE=
-```
-
-### 5.2 `config/scan_profiles.yaml`
-
-Documents the three scan profiles. The orchestrator does not currently read this file at runtime â€” the allowed modules listed here represent the intended behavior once all phases are implemented. The rate limits and durations are expressed in `config.py` Settings defaults.
-
-### 5.3 `config/tool_config.yaml`
-
-Documents tool executable names, version-check arguments, default flags, and approved/excluded Nuclei tags. Not runtime-loaded â€” the `ToolManager` class has this information hardcoded in its `_TOOL_REGISTRY` list.
-
-### 5.4 `config/settings.yaml`
-
-Documents default values for key settings. Not runtime-loaded â€” these same values are expressed as Python defaults in `config.py`.
-
-### 5.5 Vite proxy (`frontend/vite.config.ts`)
-
-The Vite dev server proxies all requests starting with `/api` to `http://[::1]:8000`. This proxy only operates during development (`npm run dev`). It means the frontend can call `/api/v1/assessments` and Vite will forward it to `http://[::1]:8000/api/v1/assessments`.
-
-The WebSocket client uses the same proxy as the REST API.
-
-### 5.6 `pyproject.toml`
-
-Configures:
-- `pytest` test path (`backend/tests`), asyncio mode (`auto`).
-- `ruff` linter (Python 3.12, line length 100, selected rules E/W/F/I/UP/B/S, ignores S101/S603/S607).
-- `mypy` type checker (Python 3.12, non-strict, `ignore_missing_imports=true`).
-
----
-
-## 6. Data
-
-### 6.1 Database (SQLite)
-
-The database file is `Hacktivity/data/database/Vulnivity.db`. It is created automatically by `init_db()` on first startup if it does not exist. Schema management is `create_all` (not Alembic migrations). The `migrations/` directory exists but contains no migration files â€” schema changes require manual table alterations or database recreation.
-
-Three database files exist on disk:
-- `Vulnivity.db` â€” The active database (matches `config.py` default URL).
-- `Hacktivity.db` â€” From an earlier naming iteration; not referenced in current code.
-- `localvapt.db` â€” From the original project name; not referenced in current code.
-
-### 6.2 Evidence Files
-
-Stored at `data/evidence/{assessment_code}/{finding_id}/{filename}`. Organized by assessment code, then by finding ID. The `evidence_manager.py` returns a relative path that is stored in the `Evidence.file_path` DB column. The absolute path is reconstructed by prepending `settings.evidence_dir`.
-
-### 6.3 Reports
-
-Stored at `data/reports/{assessment_code}/{report_code}_v{N}.pdf`. The `Report.file_path` DB column stores the absolute path. PDF files are served via `StreamingResponse` from the `/reports/{id}/download` endpoint.
-
-### 6.4 Logs
-
-Log file: `data/logs/Vulnivity.log`. Rotated at 10 MB, keeping 5 backups. The `logging_config.py` formats each line as:
-
-```
-2025-01-15T10:00:00 | INFO     | Vulnivity.core.orchestrator | Assessment 'name' started
-```
-
-Third-party loggers (`uvicorn.access`, `sqlalchemy.engine`) are suppressed to `WARNING` level.
-
-### 6.5 CVE Cache
-
-Located at `data/cve_cache/`:
-- `cisa_kev.json` â€” Full CISA KEV catalog as downloaded JSON.
-- `{keyword}.json.gz` â€” NVD search results per keyword, gzip-compressed.
-
-TTL defaults to 24 hours for both. The cache directory is created on demand by both CVE client modules.
-
-### 6.6 Data Flow Summary
-
-```
-HTTP Response Headers/Body
-        â†“
-Technology Detection (detect_from_headers, detect_from_body)
-        â†“
-result_normalizer.persist_technology() â†’ technologies table
-
-Subfinder Output (JSONL)
-        â†“
-SubdomainCandidate objects
-        â†“
-result_normalizer.persist_subdomain_candidate() â†’ assets table
-
-Katana/robots.txt/sitemap.xml
-        â†“
-DiscoveredEndpoint objects
-        â†“
-result_normalizer.persist_endpoint() â†’ endpoints table
-
-Security header / CORS / cookie checks
-        â†“
-NormalizedFinding objects
-        â†“
-finding_normalizer.persist_finding() â†’ findings table (finding_code = VAPT-NNN)
-
-findings table â†’ report_data.py â†’ pdf_generator.py â†’ data/reports/...pdf
-```
-
----
-
-## 7. Scripts and Automation
-
-### `scripts/setup_windows.ps1`
-
-**Purpose:** One-shot Windows setup.
-**Triggered by:** Manual execution (`.\scripts\setup_windows.ps1` from project root).
-**What it does:**
-1. Checks Python 3.12+ is in `PATH`.
-2. Checks Node.js 18+ is in `PATH`.
-3. Creates `.venv` with `python -m venv .venv` if it doesn't exist.
-4. Installs Python dependencies: `.venv\Scripts\pip.exe install -r requirements.txt`.
-5. Installs Node.js dependencies: `cd frontend && npm install --legacy-peer-deps`.
-6. Initializes the database: `.venv\Scripts\python.exe scripts\initialize_database.py`.
-7. Copies `.env.example` to `.env` if `.env` doesn't exist.
-**Outputs:** A configured environment ready to run.
-**Dependencies:** Python 3.12+, Node.js 18+.
-
-### `scripts/setup_linux.sh`
-
-**Purpose:** One-shot Linux/macOS setup.
-**Triggered by:** Manual execution (`bash scripts/setup_linux.sh`).
-**What it does:** Same as `setup_windows.ps1` but uses bash and `python3` / `.venv/bin/pip`.
-**Outputs:** A configured environment ready to run.
-
-### `scripts/run_local.py`
-
-**Purpose:** Start the backend server.
-**Triggered by:** Manual execution (`.venv\Scripts\python.exe scripts\run_local.py [--port 8000] [--reload]`).
-**What it does:**
-- Adds the project root to `sys.path`.
-- Parses `--host`, `--port`, `--reload` CLI arguments.
-- Calls `uvicorn.run("backend.main:app", ...)`.
-**Inputs:** Optional `--port` (defaults to `settings.app_port`), `--reload` flag.
-**Outputs:** Running backend server.
-**Dependencies:** `uvicorn`, `backend.main:app`.
-
-### `scripts/initialize_database.py`
-
-**Purpose:** Create all database tables and seed default `app_settings` rows.
-**Triggered by:** Setup scripts, or manually.
-**What it does:**
-1. Calls `settings.ensure_directories()` to create data directories.
-2. Calls `init_db()` to run `Base.metadata.create_all`.
-3. Seeds 10 default `AppSettings` rows (theme, scan profile, rate limits, etc.) if they don't already exist.
-**Outputs:** `data/database/Vulnivity.db` with schema and seed data.
-**Dependencies:** All backend models must be importable.
-
-### `scripts/check_tools.py`
-
-**Purpose:** Pre-flight check for external security tools.
-**Triggered by:** Manual execution before starting the application.
-**What it does:** Instantiates `ToolManager`, calls `check_all_tools()`, and prints a formatted `rich` table showing tool name, availability status, version or error, and platform notes.
-**Outputs:** Console table.
-**Dependencies:** `rich` library, all external tools optionally.
-
-### `scripts/check_db.py`
-
-**Purpose:** Quick debugging inspection of the live database.
-**Triggered by:** Manual execution during debugging.
-**What it does:** Runs three raw SQL queries and prints results: last 5 assessments, last 15 scan jobs (with error messages), last 10 activity logs.
-**Outputs:** Console text.
-
-### `run_tests.bat`
-
-**Purpose:** Windows convenience wrapper for the test suite.
-**Triggered by:** Manual execution (`run_tests.bat`).
-**What it does:** `cd /d "%~dp0"` then `.venv\Scripts\python.exe -m pytest backend\tests\ %*`
-**Note:** Any pytest arguments (e.g., `-v`, `-k test_name`) can be appended.
-
-### `scripts/dev_config_test.py` and `scripts/dev_probe_test.py`
-
-These files exist in the scripts directory but are development helpers used during the build phases, not part of the documented setup or deployment flow. They appear to be retained scripts from development iterations rather than maintained utilities.
-
----
-
-## 8. Technical Architecture and Component Relationships
-
-### 8.1 High-Level System Architecture
-
-```mermaid
-graph TB
-    User["User (Browser)"]
-    FE["Frontend\nReact + TypeScript\nlocalhost:5173"]
-    BE["Backend\nFastAPI + uvicorn\n[::1]:8000"]
-    DB["SQLite\nVulnivity.db"]
-    FS["Local Filesystem\ndata/evidence\ndata/reports\ndata/logs"]
-    NVD["NVD API\nnvd.nist.gov"]
-    KEV["CISA KEV\ncisa.gov"]
-    Tools["External Tools\nnmap / subfinder\nhttpx / katana\nzap / nuclei"]
-
-    User -->|"HTTP"| FE
-    FE -->|"HTTP /api/v1 (proxied)"| BE
-    FE -->|"WebSocket ws://â€¦/ws"| BE
-    BE -->|"SQL (async)"| DB
-    BE -->|"file I/O"| FS
-    BE -->|"HTTPS (optional)"| NVD
-    BE -->|"HTTPS (optional)"| KEV
-    BE -->|"subprocess"| Tools
-```
-
-### 8.2 Frontend and Backend Interaction
-
-```mermaid
-sequenceDiagram
-    participant U as User
-    participant FE as React Frontend (5173)
-    participant VE as Vite Proxy
-    participant BE as FastAPI Backend (8000)
-    participant DB as SQLite
-
-    U->>FE: Navigate to /assessments/new
-    FE->>VE: POST /api/v1/assessments
-    VE->>BE: POST /api/v1/assessments
-    BE->>DB: INSERT assessment + scope_entries
-    DB-->>BE: Assessment record
-    BE-->>VE: 201 AssessmentResponse JSON
-    VE-->>FE: 201 AssessmentResponse JSON
-    FE->>U: Redirect to /assessments/:id
-
-    U->>FE: Click "Start Scan"
-    FE->>VE: POST /api/v1/assessments/:id/scans
-    VE->>BE: POST /api/v1/assessments/:id/scans
-    BE->>DB: INSERT scan_job (orchestrator)
-    BE->>BE: JobManager.submit(orchestrator.run())
-    BE-->>FE: 202 { job_id, status: "running" }
-
-    FE->>BE: WS /api/v1/assessments/:id/ws
-    loop Every 2 seconds while running
-        BE->>DB: SELECT scan_jobs, activity_logs
-        BE-->>FE: ProgressSnapshot JSON push
-        FE->>U: Update progress UI
-    end
-
-    BE->>BE: Orchestrator runs phases
-    BE->>DB: INSERT assets, endpoints, findings
-    BE-->>FE: Final snapshot (status: "completed")
-    FE->>BE: Close WebSocket
-```
-
-### 8.3 Backend Internal Architecture
-
-```mermaid
-graph LR
-    Routes["API Routes\n12 routers"]
-    Schemas["Pydantic Schemas\nrequest/response validation"]
-    Repos["Repositories\nAssessmentRepo\nFindingRepo"]
-    Models["ORM Models\n12 SQLAlchemy tables"]
-    DB["SQLite"]
-
-    Routes -->|"validate with"| Schemas
-    Routes -->|"query via"| Repos
-    Repos -->|"use"| Models
-    Models -->|"persisted in"| DB
-
-    Routes -->|"start scan"| JM["JobManager\nasyncio tasks"]
-    JM -->|"runs"| Orch["AssessmentOrchestrator\n8 phases"]
-
-    Orch -->|"Phase 1"| TV["TargetValidator"]
-    Orch -->|"Phase 1"| SM["ScopeManager"]
-    Orch -->|"Phase 2"| SD["SubdomainDiscovery\nâ†’ SubfinderAdapter"]
-    Orch -->|"Phase 2,3"| LH["LiveHostDetection\nâ†’ HttpxAdapter"]
-    Orch -->|"Phase 3"| TD["TechnologyDetection"]
-    Orch -->|"Phase 4"| EM["EndpointMapper\nâ†’ KatanaAdapter"]
-    Orch -->|"Phase 5"| SH["SecurityHeaders"]
-    Orch -->|"Phase 5"| CA["CookieAssessment\nCORSAssessment\nRedirectAssessment\nInfoDisclosure"]
-
-    Orch -->|"persist via"| RN["ResultNormalizer"]
-    Orch -->|"persist via"| FN["FindingNormalizer\nVAPT-NNN codes"]
-    Orch -->|"log via"| EVT["EventManager\nActivityLog rows"]
-
-    Routes -->|"generate"| RG["ReportGenerator"]
-    RG -->|"build data"| RD["ReportData"]
-    RD -->|"query"| Repos
-    RG -->|"generate PDF"| PG["PDFGenerator\nReportLab"]
-```
-
-### 8.4 Data Flow Diagram
-
-```mermaid
-flowchart TD
-    TGT["Target URL"]
-    TV["TargetValidator\nDNS resolution + scheme check"]
-    SM["ScopeManager\nscope snapshot"]
-    SD["Subfinder\nsubdomain candidates"]
-    HTTP["httpx probe\nLiveHostResult"]
-    TD["Technology Detection\nheader/body fingerprinting"]
-    KAT["Katana + robots.txt + sitemap\nDiscoveredEndpoints"]
-    SHCK["Config Checks\nsecurity headers, cookies, CORS, redirects"]
-    NVD["NVD API / cache\nCVE records"]
-    ASSETS["assets table"]
-    EPS["endpoints table"]
-    TECHS["technologies table"]
-    FINDINGS["findings table\nVAPT-NNN"]
-    COVERAGE["coverage_entries table"]
-    REPORTS["PDF report\ndata/reports/"]
-
-    TGT --> TV
-    TV -->|"valid"| SM
-    SM -->|"in-scope check"| SD
-    SD -->|"persist_subdomain_candidate"| ASSETS
-    SM -->|"probe"| HTTP
-    HTTP -->|"persist_live_host"| ASSETS
-    HTTP -->|"headers/body"| TD
-    TD -->|"persist_technology"| TECHS
-    SM -->|"crawl"| KAT
-    KAT -->|"persist_endpoint"| EPS
-    HTTP -->|"headers"| SHCK
-    SHCK -->|"persist_findings_batch"| FINDINGS
-    TECHS -->|"name + version"| NVD
-    NVD -->|"CVE matches"| FINDINGS
-    FINDINGS --> REPORTS
-    TECHS --> REPORTS
-    ASSETS --> REPORTS
-    EPS --> REPORTS
-    COVERAGE --> REPORTS
-```
-
-### 8.5 Application Startup and Execution Flow
-
-```mermaid
-flowchart TD
-    START["uvicorn starts backend/main.py:app"]
-    DIRS["settings.ensure_directories()\ncreate data directories"]
-    LOG["configure_logging()\nrotating file + console"]
-    INITDB["init_db()\nBase.metadata.create_all"]
-    RECOVER["recover_stale_jobs()\nmark RUNNING â†’ FAILED"]
-    READY["FastAPI app ready\nlistening on [::1]:8000"]
-
-    NPMD["npm run dev\nVite dev server on :5173"]
-    PROXY["Vite proxies /api â†’ :8000"]
-    BROWSER["User opens browser\nhttp://127.0.0.1:5173"]
-
-    START --> DIRS --> LOG --> INITDB --> RECOVER --> READY
-    NPMD --> PROXY
-    PROXY --> READY
-    BROWSER --> PROXY
-
-    SHUTDOWN["SIGINT / Ctrl+C"]
-    CANCEL["jm.cancel_all()\ncancel asyncio tasks"]
-    DONE["uvicorn stops"]
-    SHUTDOWN --> CANCEL --> DONE
-```
-
-### 8.6 Script and Automation Execution Flow
-
-```mermaid
-flowchart LR
-    CLONE["Clone repository\ncd Hacktivity"]
-    SETUP["Run setup script\nsetup_windows.ps1 OR\nsetup_linux.sh"]
-    VENV["Python venv created\n.venv/"]
-    DEPS["pip install -r requirements.txt\nnpm install in frontend/"]
-    INITDB["initialize_database.py\ncreates Vulnivity.db\nseeds app_settings"]
-    DOTENV[".env file created\nfrom .env.example"]
-
-    CLONE --> SETUP --> VENV --> DEPS --> INITDB --> DOTENV
-
-    RUN_BE["run_local.py --port 8000 --reload"]
-    RUN_FE["cd frontend && npm run dev"]
-
-    DOTENV --> RUN_BE
-    DOTENV --> RUN_FE
-
-    CHECK_T["check_tools.py\nverify external tools"]
-    CHECK_DB["check_db.py\ninspect database contents"]
-
-    RUN_BE --> CHECK_T
-    RUN_BE --> CHECK_DB
-```
-
----
-
-## 9. End-to-End Execution Walkthrough
-
-### Step 1: Initial Setup and Prerequisites
-
-**Prerequisites:**
-- Python 3.12 or later
-- Node.js 18 or later
-- npm
-
-**Optional external tools** (application runs without them, but phases will be skipped/warned):
-- Subfinder (subdomain discovery)
-- projectdiscovery/httpx (HTTP probing)
-- Katana (web crawling)
-- Nmap (network discovery)
-- OWASP ZAP (not currently wired â€” no adapter)
-- Nuclei (not currently wired â€” no adapter)
-
-### Step 2: Dependency Installation
-
-```powershell
-# Windows
-.\scripts\setup_windows.ps1
-```
-
-```bash
-# Linux/macOS
-bash scripts/setup_linux.sh
-```
-
-This creates `.venv/`, installs Python packages from `requirements.txt`, installs Node.js packages in `frontend/node_modules/`, creates `Vulnivity.db`, seeds default settings, and copies `.env.example` to `.env`.
-
-**Edit `.env`** to set at minimum:
-```ini
-APP_PORT=8000
-SECRET_KEY=<long-random-string>
-```
-
-### Step 3: Configuration Loading
-
-On backend start, `backend/config.py`'s `Settings` class (inheriting from `pydantic_settings.BaseSettings`) reads `Hacktivity/.env`. The `settings` singleton is imported throughout the application via `from backend.config import settings`.
-
-### Step 4: Application Initialization â€” Backend Startup
-
-```powershell
-.\.venv\Scripts\python.exe scripts\run_local.py --port 8000 --reload
-```
-
-**Execution trace:**
-1. `run_local.py` â†’ `uvicorn.run("backend.main:app", host="::1", port=8000, reload=True)`
-2. uvicorn imports `backend/main.py` and calls `create_app()`.
-3. `create_app()` registers CORS, rate limiting, and all 12 routers.
-4. uvicorn triggers the `lifespan` async context manager's startup block.
-5. `settings.ensure_directories()` creates any missing `data/` subdirectories.
-6. `configure_logging()` sets up console + rotating file handlers.
-7. `init_db()` runs `Base.metadata.create_all` â€” creates all SQLite tables if absent.
-8. `recover_stale_jobs()` queries for RUNNING assessments/jobs and marks them FAILED.
-9. API is now live at `http://[::1]:8000/api/v1`.
-
-### Step 5: Frontend Startup
-
-```powershell
-cd Hacktivity\frontend
-npm run dev
-```
-
-**Execution trace:**
-1. `vite` starts the development server on `http://127.0.0.1:5173`.
-2. Vite reads `vite.config.ts`: configures proxy (`/api` â†’ `http://[::1]:8000`).
-3. TypeScript compilation begins (HMR for development).
-4. `index.html` loads `src/main.tsx` via the ES module entry point.
-5. React renders `<App />` which mounts `<BrowserRouter>` and `<Routes>`.
-
-### Step 6: User Creates an Assessment
-
-1. User navigates to `http://127.0.0.1:5173` â†’ Dashboard.
-2. Dashboard calls `GET /api/v1/assessments/stats` and `GET /api/v1/findings/severity-stats` â€” both proxied to the backend.
-3. User clicks "New Assessment" â†’ `Assessments.tsx` renders `NewAssessment.tsx`.
-4. User fills form fields: name, organization, `https://example.com`, staging, passive scan profile, checks authorization checkbox.
-5. `NewAssessment.tsx` calls `assessmentService.create(payload)` â†’ `POST /api/v1/assessments`.
-6. Backend `assessments.py::create_assessment()`:
-   - Validates `AssessmentCreate` schema via Pydantic.
-   - Generates `assessment_code = "VAPT-2025-ABCDEF"`.
-   - Calls `AssessmentRepository.create(data)` â†’ `INSERT INTO assessments`.
-   - Creates `ScopeEntry` rows from `payload.scope_entries` (or auto-adds the target domain if no entries were given).
-   - Re-fetches the full record with `selectinload` for related scope entries.
-   - Returns `AssessmentResponse` JSON (HTTP 201).
-7. Frontend redirects to `/assessments/{id}`.
-
-### Step 7: User Starts a Scan
-
-1. `AssessmentDetails.tsx` renders the detail page. If status is `pending`, shows "Start Scan" button.
-2. User confirms authorization is checked, clicks "Start Scan".
-3. `assessmentService.startScan(id)` â†’ `POST /api/v1/assessments/{id}/scans`.
-4. Backend `scans.py::start_scan()`:
-   - Loads assessment, checks `authorization_confirmed == True`.
-   - Creates a `ScanJob` row (module `"orchestrator"`, status `PENDING`).
-   - Creates an `ActivityLog` row (`scan_queued`).
-   - Updates assessment status to `RUNNING` before submitting (avoids race condition).
-   - Instantiates `AssessmentOrchestrator(assessment_id, AsyncSessionLocal, job_id)`.
-   - Calls `jm.submit(job_id, orchestrator.run())`.
-   - Returns `202 { message: "Scan started", job_id }`.
-5. Frontend opens the progress WebSocket through the Vite proxy.
-
-### Step 8: Orchestrator Executes Phases
-
-The `orchestrator.run()` coroutine runs as an asyncio background task:
-
-**Phase 1 (Scope Validation):**
-- `TargetValidator.validate("https://example.com")` resolves DNS, checks scheme, blocks metadata IPs.
-- `ScopeManager.validate_url("https://example.com")` checks against scope entries.
-- Saves snapshot of scope entries to `assessment.scope_snapshot`.
-- Creates and marks `ScanJob` for "scope_validation" as COMPLETED.
-- Commits to DB.
-
-**Phase 2 (Reconnaissance):**
-- Calls `discover_subdomains("https://example.com", scope_manager)`.
-  - If Subfinder installed: runs `subfinder -d example.com -json -silent`.
-  - For each result: checks `scope_manager.is_in_scope()`.
-  - Calls `result_normalizer.persist_subdomain_candidate(db, assessment_id, candidate)` â†’ `INSERT INTO assets`.
-- Calls `probe_host("https://example.com")` via `HttpxAdapter`.
-  - If httpx CLI installed: runs `httpx -u https://example.com -json -silent -title -tech-detect â€¦`.
-  - Falls back to Python `httpx` library.
-  - Returns `LiveHostResult(reachable=True, status_code=200, title=â€¦, webserver=â€¦)`.
-  - Calls `persist_live_host()` â†’ `INSERT INTO assets`.
-- Commits.
-
-**Phase 3 (Technology Detection):**
-- Calls `probe_host()` again to get response headers.
-- Calls `detect_from_headers(headers)` and `detect_from_httpx_output(asset)`.
-- For each `TechnologyDetection`: calls `persist_technology()` â†’ `INSERT INTO technologies`.
-- Commits.
-
-**Phase 4 (Endpoint Mapping):**
-- Calls `map_endpoints(target, scope_manager, depth=3, max_urls=500)`.
-  - `_fetch_robots()` â†’ `GET https://example.com/robots.txt`.
-  - `_fetch_sitemap()` â†’ `GET https://example.com/sitemap.xml`.
-  - `_run_katana()` â€” if Katana installed: runs `katana -u https://example.com -d 3 -json â€¦`.
-- For each `DiscoveredEndpoint`: calls `persist_endpoint()` â†’ `INSERT INTO endpoints`.
-- Commits.
-
-**Phase 5 (Configuration Assessment):**
-- Calls `probe_host()` and fetches the response body with `httpx.AsyncClient.get(target)`.
-- Runs all five check functions on headers and body:
-  - `check_security_headers(headers, target, is_https)` â†’ up to 13 `HeaderFinding` objects.
-  - `check_cookies(headers, target, is_https)`.
-  - `await check_cors(target)` â€” sends crafted Origin probes.
-  - `await check_redirects(target)`.
-  - `await check_information_disclosure(target, headers, body)`.
-- For each result: wraps in `NormalizedFinding` and calls `finding_normalizer.persist_finding()`.
-  - Assigns `finding_code = "VAPT-001"`, `VAPT-002"`, etc.
-  - Sets `validation_status = "potential"`.
-  - Deduplicates by `(title, affected_endpoint)`.
-- Commits.
-
-**Phase 6 (Vulnerability Assessment):** Raises `PhaseSkipped`. Marked SKIPPED, execution continues.
-
-**Phase 7 (Result Normalization):** Counts assets, endpoints, technologies from DB. Logs summary.
-
-**Phase 8 (Validation Review):** Logs "findings ready for manual review."
-
-**Assessment Completion:** Updates `assessment.status = "completed"`, `completed_at = now()`.
-
-### Step 9: WebSocket Progress Delivery
-
-While phases run, the backend's `progress.py::progress_websocket()` pushes a `ProgressSnapshot` JSON every 2 seconds:
-- Assessment status and metadata.
-- Phase labels array.
-- Per-job status, duration, error.
-- Last 20 activity log entries.
-- `is_live` boolean from `jm.is_running(orchestrator_job_id)`.
-
-When the assessment reaches a terminal status (`completed`, `failed`, `canceled`), the WebSocket handler closes the connection.
-
-### Step 10: User Reviews Findings
-
-1. User navigates to `/findings?assessment_id={id}`.
-2. `findingService.list({ assessment_id })` â†’ `GET /api/v1/findings?assessment_id={id}`.
-3. Backend `findings.py::list_findings()` queries `FindingRepository.get_all()`.
-4. User clicks a finding â†’ `FindingDetail.tsx`.
-5. User validates: `POST /api/v1/findings/{id}/validate?validation_status=confirmed&reviewer=Alice`.
-6. Backend updates `finding.validation_status`, `finding.validated_at`, `finding.reviewer`.
-
-### Step 11: PDF Report Generation
-
-1. User navigates to `/reports`.
-2. User fills the generate form: report type `full_technical`, prepared by, classification.
-3. `POST /api/v1/assessments/{id}/reports` with `{ report_type, prepared_by, classification }`.
-4. Backend `reports.py::create_report()` â†’ calls `generate_report(db, assessment_id, ...)`.
-5. `report_generator.py`:
-   - Creates `Report` DB row (status `GENERATING`).
-   - Calls `build_report_data()` â€” queries assessments, findings, technologies, assets, endpoints, coverage.
-   - Calls `generate_pdf(report_data, output_path)` â€” ReportLab builds A4 PDF.
-   - Calls `validate_report()` â€” checks PDF size > 0 and structure.
-   - Computes SHA-256, sets `report.status = "completed"`, `report.file_path`.
-6. User downloads: `GET /api/v1/reports/{id}/download` â†’ `StreamingResponse` of the PDF file.
-
-### Step 12: Application Shutdown
-
-1. User presses Ctrl+C in the terminal running `run_local.py`.
-2. uvicorn receives SIGINT, triggers the `lifespan` shutdown block.
-3. `jm.cancel_all()` calls `task.cancel()` on every running asyncio task.
-4. Any running orchestrator catches `asyncio.CancelledError`, marks its current phase/assessment as CANCELED, and commits.
-5. uvicorn closes all connections and exits.
-
----
-
-## 10. Dependencies and Technology Stack
-
-### Python Backend
-
-| Package | Version | Purpose |
-|---------|---------|---------|
-| `fastapi` | 0.111.0 | REST API framework; async request handling; OpenAPI generation |
-| `uvicorn[standard]` | 0.29.0 | ASGI server; runs FastAPI; `[standard]` adds watchfiles for `--reload` |
-| `python-multipart` | 0.0.9 | Required by FastAPI for form data and file uploads |
-| `websockets` | 12.0 | WebSocket support for the progress push endpoint |
-| `pydantic` | 2.7.1 | Request/response validation; schema generation; settings |
-| `pydantic-settings` | 2.2.1 | Loads settings from environment variables and `.env` files |
-| `sqlalchemy` | 2.0.30 | ORM and async session management |
-| `alembic` | 1.13.1 | Database migration tool (installed but no migrations written) |
-| `aiosqlite` | 0.20.0 | Async SQLite driver used by SQLAlchemy |
-| `httpx` | 0.27.0 | Async HTTP client used for all outbound probing (Python fallback) |
-| `reportlab` | 4.2.0 | PDF generation (A4 layout, tables, TOC, headers/footers) |
-| `Pillow` | 10.3.0 | Image handling dependency of ReportLab |
-| `argon2-cffi` | 23.1.0 | Argon2id password hashing (imported in `requirements.txt`; not yet used in routes) |
-| `python-jose[cryptography]` | 3.3.0 | JWT handling (imported; not yet used for auth routes) |
-| `python-dotenv` | 1.0.1 | `.env` file loading (used by `pydantic-settings`) |
-| `pyyaml` | 6.0.1 | YAML parsing (for future YAML config loading) |
-| `click` | 8.1.7 | CLI argument handling (used by uvicorn) |
-| `rich` | 13.7.1 | Terminal formatting (used by `check_tools.py`) |
-| `tenacity` | 8.3.0 | Retry logic (imported; not currently used) |
-| `pytest` | 8.2.0 | Test runner |
-| `pytest-asyncio` | 0.23.6 | Async test support |
-| `pytest-cov` | 5.0.0 | Test coverage measurement |
-| `ruff` | 0.4.4 | Fast Python linter |
-| `mypy` | 1.10.0 | Static type checker |
-
-### JavaScript / Frontend
-
-| Package | Version | Purpose |
-|---------|---------|---------|
-| `react` | 18.3.1 | UI component framework |
-| `react-dom` | 18.3.1 | React DOM renderer |
-| `react-router-dom` | 7.18.6 | Client-side routing |
-| `tailwindcss` | 3.4.19 | Utility-first CSS framework |
-| `autoprefixer` | 10.7.0 | CSS vendor prefix automation (PostCSS plugin) |
-| `postcss` | 8.5.33 | CSS transformation pipeline |
-| `lucide-react` | 1.77.0 | Icon components |
-| `axios` | 1.21.1 | HTTP client (listed as dependency; `api.ts` uses `fetch` instead) |
-| `vite` | 5.4.10 | Build tool, dev server, HMR |
-| `typescript` | 5.6.2 | TypeScript compiler |
-| `@vitejs/plugin-react` | 4.3.3 | Vite plugin for React Fast Refresh |
-| `eslint` | 9.13.0 | JavaScript/TypeScript linter |
-
-### Runtime Requirements
-
-| Requirement | Version | Notes |
-|------------|---------|-------|
-| Python | 3.12+ | `match` statements and `str | None` union syntax |
-| Node.js | 18+ | ESM module support |
-| npm | (bundled with Node.js) | |
-| SQLite | (bundled with Python) | No external database server needed |
-
-### External Security Tools (Optional)
-
-| Tool | Version | Platform | Purpose |
-|------|---------|----------|---------|
-| Subfinder | Latest | Win/Linux/macOS | Passive subdomain discovery |
-| httpx (projectdiscovery) | Latest | Win/Linux/macOS | HTTP probing and technology detection |
-| Katana | Latest | Win/Linux/macOS | Web crawling and endpoint discovery |
-| Nmap | 7.x+ | Win/Linux/macOS | Network and port discovery |
-| OWASP ZAP | 2.14+ | Win/Linux (requires Java) | Web application scanning (not yet wired) |
-| Nuclei | Latest | Win/Linux/macOS | Template-based vulnerability detection (not yet wired) |
-| testssl.sh | Latest | Linux/WSL2 (bash) | TLS configuration assessment (not yet implemented) |
-
----
-
-## 11. Developer Guide
-
-### Prerequisites
-
-Verify before setup:
-
-```powershell
-python --version    # Must be 3.12.x or higher
-node --version      # Must be 18.x or higher
-npm --version
-```
-
-### Initial Setup
-
-**Windows:**
-```powershell
-cd c:\Users\sanchit mathur\OneDrive\Desktop\lvapt\Hacktivity
-.\scripts\setup_windows.ps1
-```
-
-**Linux:**
-```bash
-cd /path/to/lvapt/Hacktivity
-bash scripts/setup_linux.sh
-```
-
-Both scripts create `.venv`, install Python and Node.js dependencies, initialize the database, and create `.env`.
-
-### Environment Configuration
-
-Edit `Hacktivity/.env`:
-
-```ini
-APP_PORT=8000            # Must match vite.config.ts proxy target
-SECRET_KEY=replace-with-long-random-string
-LOG_LEVEL=INFO           # DEBUG for verbose output
-NVD_API_KEY=             # Optional: get from https://nvd.nist.gov/developers/request-an-api-key
-```
-
-### How to Run the Backend
-
-```powershell
-# From Hacktivity/ directory:
-.\.venv\Scripts\python.exe scripts\run_local.py --port 8000 --reload
-```
-
-The `--reload` flag enables auto-reload on file changes (development only).
-
-Backend is available at: `http://[::1]:8000`
-API documentation: `http://[::1]:8000/api/docs`
-
-### How to Run the Frontend
-
-In a separate terminal:
-
-```powershell
-cd Hacktivity\frontend
-npm run dev
-```
-
-Frontend is available at: `http://127.0.0.1:5173`
-
-### How to Execute Important Scripts
-
-```powershell
-# Check external tool availability
-.\.venv\Scripts\python.exe scripts\check_tools.py
-
-# Inspect the database (debugging)
-.\.venv\Scripts\python.exe scripts\check_db.py
-
-# Re-initialize the database (creates tables + reseeds defaults, non-destructive)
-.\.venv\Scripts\python.exe scripts\initialize_database.py
-```
-
-### How to Run Tests
-
-```powershell
-# All backend tests
-.\.venv\Scripts\python.exe -m pytest backend\tests\ -v
-
-# Or use the convenience batch file:
-run_tests.bat -v
-
-# Specific test module:
-.\.venv\Scripts\python.exe -m pytest backend\tests\unit\test_scope_manager.py -v
-
-# With coverage:
-.\.venv\Scripts\python.exe -m pytest backend\tests\ --cov=backend --cov-report=term-missing
-```
-
-```powershell
-# Frontend type check
-cd frontend
-npx tsc --noEmit
-
-# Frontend linting
-npm run lint
-```
-
-### How to Build the Frontend (Production)
-
-```powershell
-cd Hacktivity\frontend
-npm run build
-# Output: frontend/dist/
-```
-
-The production build produces `frontend/dist/index.html` and minified assets. The backend does not currently serve these files â€” a reverse proxy or separate static file server would be needed for a production deployment.
-
-### Troubleshooting Common Issues
-
-**Backend starts but frontend cannot reach the API:**
-- Confirm `APP_PORT=8000` is set in `.env`.
-- Confirm `vite.config.ts` proxy target is `http://[::1]:8000`.
-- Verify the backend is running: `curl http://[::1]:8000/api/v1/health`.
-
-**WebSocket connection fails:**
-- Check that the Vite proxy forwards WebSockets.
-- Confirm the backend port matches.
-
-**Scan never starts (403 Forbidden):**
-- Confirm `authorization_confirmed: true` on the assessment. The UI shows a warning banner if not confirmed.
-
-**Scan starts but Phase 2 completes instantly with no assets:**
-- Subfinder and httpx CLI are not installed. The phase still completes â€” it logs "Subfinder not installed â€” subdomain discovery skipped."
-- Run `check_tools.py` to see which tools are available.
-
-**Phase 6 is always SKIPPED:**
-- This is expected. ZAP/Nuclei integration is not implemented yet. Phase 6 raises `PhaseSkipped` unconditionally.
-
-**PDF generation fails:**
-- ReportLab requires that the target file path be writable. Check permissions on `data/reports/`.
-- Inspect the `data/logs/Vulnivity.log` for the specific error.
-
-**`DATABASE_URL` warnings in logs:**
-- The `.env.example` uses `sqlite:///./data/database/Vulnivity.db` (non-async DSN). The code requires `sqlite+aiosqlite:///â€¦`. Ensure `DATABASE_URL` in `.env` uses the `+aiosqlite` driver prefix.
-
-**Multiple `.db` files in `data/database/`:**
-- `Hacktivity.db` and `localvapt.db` are unused legacy files. Only `Vulnivity.db` is active.
-
----
-
-## 12. Important Technical Observations
-
-### Verified Issues
-
-**Backend address:**
-Keep the configured backend host and port aligned with the proxy target.
-
-**ZAP and Nuclei adapters not wired:**
-`tool_config.yaml`, `ToolManager`, the scan profiles, and `README.md` all reference OWASP ZAP and Nuclei as supported integrations. No `zap_adapter.py` or `nuclei_adapter.py` exists in `backend/integrations/`. Phase 6 of the orchestrator unconditionally raises `PhaseSkipped`. The assessment reaches `COMPLETED` but the most significant automated vulnerability scanning never occurs.
-
-**Alembic not used:**
-The `alembic` package is installed and an empty `migrations/` directory exists. All schema management uses `Base.metadata.create_all` on startup. This means schema changes require either manually dropping/recreating the database or writing Alembic migrations by hand. For a local tool this is manageable, but schema drift between versions is a real risk.
-
-**Three SQLite database files:**
-`Hacktivity.db` and `localvapt.db` both exist in `data/database/` from earlier naming iterations. Neither is referenced in current code. They may contain leftover test data and should be deleted to avoid confusion.
-
-**Progress connection:**
-The frontend uses the page host for WebSockets. Preserve WebSocket forwarding when changing the proxy.
-
-**`axios` declared but unused:**
-`axios` is listed in `package.json` dependencies and installed, but `api.ts` uses native `fetch`. The axios package adds ~50 KB to the bundle for no reason.
-
-**Empty component and utility directories:**
-`frontend/src/components/assessments/`, `charts/`, `dashboard/`, `findings/`, `reports/`, `hooks/`, and `utils/` are all empty directories. This suggests planned but unimplemented decomposition â€” currently all logic is inlined into the page components.
-
-**`argon2-cffi` and `python-jose` imported but unused:**
-Both packages are in `requirements.txt` and installed. The application has no authentication routes, no JWT issuance, and no password hashing in the current codebase. The `secret_key` setting exists but is not used anywhere in the application logic.
-
-**`tenacity` imported but unused:**
-Listed in `requirements.txt` but not imported in any application module.
-
-**`modules/manual_testing/` and `modules/validation/` are empty:**
-These directories exist but contain no Python files. The original specification described manual finding management and validation workflows, but they were not implemented.
-
-**`resources/remediation_catalog/` and `resources/schemas/` are empty:**
-Referenced in the directory structure documentation and original spec, but no content files were created.
-
-**`scan_rate_limiter` not wired:**
-`rate_limiter.py` implements a `ScanRateLimiterRegistry` for per-assessment outbound rate limiting. The `settings.request_rate_limit` value is passed to `discover_subdomains()` and `map_endpoints()` as a config parameter, but the token bucket `ScanRateLimiter` class is not actually used in the adapters.
-
-### Potential Risks
-
-**`verify=False` in HTTP client calls:**
-Several places in the code (e.g., `cors_assessment.py`, `endpoint_mapper.py`, `configuration_assessment` in the orchestrator) use `httpx.AsyncClient(verify=False)` to disable TLS certificate verification. This is acceptable for a local security testing tool where the target may have self-signed certificates, but it means the tool cannot detect certain TLS issues and suppresses SSL-related findings from those code paths. The code adds `# noqa: S501` comments to acknowledge this.
-
-**No authentication on any API endpoint:**
-The backend has no authentication middleware. Any process on the same machine that knows the port can read and modify all assessments and findings. This is acceptable for a localhost-only tool but should be documented clearly. `python-jose` and `argon2-cffi` are installed, suggesting authentication was planned.
-
-**Secret key is hardcoded in `config.py`:**
-The default `secret_key = "dev-secret-key-change-in-production"` is a well-known string. If authentication is added later, this must be rotated. A startup warning when the default key is in use would be helpful.
-
-**No input validation on `scope_value`:**
-`ScopeEntryCreate.scope_value` is validated as `Annotated[str, Field(min_length=1, max_length=1024)]` â€” only length is checked. A malicious or misconfigured scope entry with an invalid IP or domain will only fail at scan time when `ScopeManager` tries to parse it (and logs a warning). No validation at creation time prevents garbage entries.
-
-**No CSRF protection:**
-Since there is no session-based authentication, CSRF is not applicable for the current codebase. If authentication is added using cookies, CSRF tokens will be needed.
-
-**`scan_duration_seconds` timeout not enforced:**
-`settings.max_scan_duration_seconds = 3600` is passed into the scope snapshot but the orchestrator does not check elapsed time between phases. A stuck tool subprocess can hold the assessment in RUNNING state indefinitely. Subprocess timeouts are enforced at the adapter level (DEFAULT_TIMEOUT per adapter) but not at the orchestrator level.
-
----
-
-## 13. Glossary
-
-| Term | Definition |
-|------|-----------|
-| **VAPT** | Vulnerability Assessment and Penetration Testing. The practice of identifying and exploiting security weaknesses in a system under explicit authorization. |
-| **Assessment** | A single VAPT engagement in Vulnivity. One assessment has one primary target URL, a scope, one scan profile, and may produce many findings and reports. |
-| **Assessment Code** | Unique human-readable identifier for an assessment. Format: `VAPT-{YEAR}-{6-HEX}` (e.g., `VAPT-2025-A3F9C1`). Generated by `assessments.py::_generate_code()`. |
-| **Finding Code** | Unique sequential identifier for a finding within an assessment. Format: `VAPT-NNN` (e.g., `VAPT-001`, `VAPT-042`). Assigned by `finding_normalizer.py::_next_code()`. |
-| **Scan Profile** | Configuration that controls what the assessment does. Three profiles: `passive` (read-only observation), `standard` (controlled active testing), `comprehensive` (expanded active testing). |
-| **Scope** | The set of authorized targets for an assessment. Defined as `ScopeEntry` records with types: `domain`, `hostname`, `ip_address`, `cidr`, `url_path`, `exclusion`. |
-| **Scope Snapshot** | An immutable JSON copy of the assessment's scope entries taken at scan start. Stored in `assessment.scope_snapshot`. Prevents mid-scan scope changes from affecting a running scan. |
-| **Orchestrator** | `AssessmentOrchestrator` class in `core/orchestrator.py`. Coordinates the sequential execution of all assessment phases as a single asyncio coroutine. |
-| **JobManager** | `core/job_manager.py`. Application-wide singleton that tracks and manages asyncio background tasks. Enforces the `max_concurrent_jobs` limit. |
-| **Phase** | One step in the assessment workflow (e.g., Reconnaissance, Technology Detection). Each phase creates one `ScanJob` DB row. |
-| **ScanJob** | A `ScanJob` database record tracking the execution of one assessment phase. Has status (pending/running/completed/failed/skipped/canceled), timing, and an error message. |
-| **NormalizedFinding** | `finding_normalizer.NormalizedFinding` dataclass. The common internal format for a finding before it is written to the database. All assessment modules produce this format. |
-| **PhaseSkipped** | Python exception raised by an orchestrator phase that is intentionally not yet implemented (or not applicable). The phase is marked SKIPPED and execution continues. |
-| **ScopeValidationError** | Python exception raised by `ScopeManager` or `TargetValidator` when a URL fails scope or structural validation. Only raised in Phase 1; causes the entire assessment to fail. |
-| **ActivityLog** | A structured event entry written to the `activity_logs` table by `EventManager`. Each log has an `event_type`, `message`, and `severity`. Shown in the UI progress panel. |
-| **LiveHostResult** | Dataclass from `live_host_detection.py`. Contains the HTTP response metadata for a probed URL: status code, title, server header, technologies, response headers. |
-| **SubdomainCandidate** | Dataclass from `subdomain_discovery.py`. Represents one subdomain found by Subfinder with an `in_scope` flag. Never automatically becomes an authorized target. |
-| **DiscoveredEndpoint** | Dataclass from `endpoint_mapper.py`. Represents one URL discovered by crawling, robots.txt, or sitemap. Has URL, path, method, status code, discovery source. |
-| **TechnologyDetection** | Dataclass from `technology_detection.py`. One detected technology with name, version, confidence, evidence, and detection source. |
-| **Executive Summary** | A short PDF report type (`executive_summary`) containing: cover, TOC, executive summary, risk table, and remediation roadmap. No detailed finding sections. |
-| **Full Technical** | The complete PDF report type (`full_technical`) with all sections including per-finding details, OWASP coverage, and appendices. |
-| **KEV** | CISA Known Exploited Vulnerabilities catalog. A list maintained by the US Cybersecurity and Infrastructure Security Agency of CVEs that have been actively exploited in the wild. |
-| **NVD** | National Vulnerability Database. NIST's authoritative database of CVE records with CVSS scores. Accessed via `https://services.nvd.nist.gov/rest/json/cves/2.0`. |
-| **CVSS** | Common Vulnerability Scoring System. A numerical score (0â€“10) indicating vulnerability severity. Vulnivity uses CVSS v3.1 from NVD data when available. |
-| **CWE** | Common Weakness Enumeration. A categorization of software weaknesses. Stored as a list of strings (e.g., `["CWE-693"]`) in findings. |
-| **OWASP Top 10** | OWASP's list of the top ten most critical web application security risks. Vulnivity maps findings to OWASP categories (e.g., `"A02:2025"`). Two versions are supported: 2021 and 2025. |
-| **Validation Status** | Per-finding status set by a human reviewer: `potential` â†’ `under_investigation` â†’ `confirmed` / `false_positive` / `not_reproducible` / `accepted_risk`. |
-| **Remediation Status** | Per-finding tracking of fix progress: `open` â†’ `in_progress` â†’ `fixed` / `partially_fixed` / `wont_fix` / `deferred`. |
-| **Retest Status** | After a fix is claimed: `not_retested` â†’ `fixed` / `still_vulnerable` / `partially_fixed` / `not_reproducible`. |
-| **Evidence** | A file or text note attached to a finding. Stored on disk at `data/evidence/{assessment_code}/{finding_id}/`. SHA-256 hashed. |
-| **Report Code** | Unique identifier for a generated report. Format: `RPT-{ASSESSMENT_CODE}-{TYPE_ABBR}` (e.g., `RPT-VAPT-2025-A3F9C1-FULL`). |
-| **Vulnivity** | The name of the application. The project folder is `lvapt` and an earlier internal name was `Hacktivity`, but all code and UI uses `Vulnivity`. |
-| **Hacktivity** | The subdirectory that contains all application source code. The name appears in log file names (`Hacktivity.log`) and an unused database file (`Hacktivity.db`). |
-| **LVAPT** | Local Vulnerability Assessment and Penetration Testing â€” the working name for the overall project folder (`lvapt/`). Not used inside the application code. |
-| **pydantic-settings** | Python library that reads environment variables and `.env` files into a Pydantic model. Used by `backend/config.py`. |
-| **aiosqlite** | Python library providing async access to SQLite. Required by SQLAlchemy's async engine for SQLite databases. |
-| **asyncio** | Python's built-in async I/O framework. All background jobs, database queries, and tool subprocess calls run as async coroutines. |
-| **Token bucket** | Rate limiting algorithm used by `ScanRateLimiter`. Tokens are added at a fixed rate; each request consumes one token. Requests block when tokens are exhausted. |
-| **Sliding window** | Rate limiting algorithm used by `RateLimitMiddleware`. Tracks request timestamps in a deque; evicts timestamps older than the window. |
-| **JSONL** | JSON Lines format. One JSON object per line. Used by Subfinder, httpx, and Katana for their output. Vulnivity parses these line-by-line in adapter `parse_output()` methods. |
-| **multiBuild** | ReportLab's two-pass PDF build method. Required to generate a table of contents with correct page numbers (the first pass collects entries; the second renders them). |
-| **SSRF** | Server-Side Request Forgery. An attack where an adversary causes the server to make requests to unintended targets. Vulnivity's `ScopeManager` and `TargetValidator` provide SSRF protection. |
-| **Cloud metadata endpoint** | A special IP address (`169.254.169.254`) that cloud VMs use to retrieve instance metadata. Vulnivity's `TargetValidator` explicitly blocks requests to this address. |
-| **shell=False** | In Python's `subprocess` / `asyncio.create_subprocess_exec`, using an argument list instead of a shell string. Prevents shell injection. All tool adapters use this. |
+â”œâ”€â”€ resources9ó-¢G§²ÚîÆ­yØXÚÙ[™ØÛÜ™KÜ˜]WÛ[Z]\‹œX
+B‚”ÛY[™Ë]Ú[™İÈÛİ[\ˆÙ^YYHÛY[Tˆ\YYÈ[Ø\KÊ˜]ËˆY˜][ˆÌ™\]Y\İÈ\ˆŒÙXÛÛ™Ëˆ™]\›œÈHYˆ^ÙYYY‚‚[ÛÈ›İšY\ÈØØ[”˜]S[Z]\˜
+ÚÙ[ˆXÚÙ]\‹X\ÜÙ\ÜÛY[
+H[™ØØ[”˜]S[Z]\”™YÚ\İX›ÜˆX[˜YÚ[™È\‹X\ÜÙ\ÜÛY[İ]›İ[™™\]Y\İ˜]KˆH™YÚ\İH\È›İİ\œ™[HÚ\™Y[ÈHY\\œÈ
+]\™HÛÜšÊK‚‚ˆÈÈÈÈ]šY[˜ÙSX[˜YÙ\ˆ
+˜XÚÙ[™ØÛÜ™KÙ]šY[˜ÙWÛX[˜YÙ\‹œX
+B‚’[™\ÈØ]š[™È]šY[˜ÙHš[\ÈÈ]KÙ]šY[˜ÙKŞØ\ÜÙ\ÜÛY[ØÛÙ_KŞÙš[™[™×ÚYKØˆÙ^H™Z]š[ÜœÎ‚‚‹HX^[][Hš[HÚ^™NˆLP‹‚‹H[İÙY^[œÚ[ÛœÎˆœ™ØšœØšœYØ™ÚY˜ÙXœ›ÙØ[šœÛÛ˜š[œØ\‚‹HØ[š]^™\Èš[[˜[Y\È
+İš\È]Ù\\˜]ÜœË[İÜÈÛ›HØK^KVŒNK—ËWXX^LÚ\œÊK‚‹H]›ÚYÈİ™\Üš][™Èš[\ÈH\[™[™ÈH[Y\šXÈİY™š^‚‹HÛÛ\]\ÈÒKLMˆ\Ú[™™]\›œÈ]›Üˆ]X˜\ÙHİÜ˜YÙK‚‹H]˜]™\œØ[›İXİ[Ûˆ[ˆÙ]Ù]šY[˜ÙWÜ]
+
+Xˆ™\šYšY\ÈH™\ÛÛ™Y]İ\ÈÚ]H]šY[˜ÙH\™XİÜK‚‚ˆÈÈÈËˆTH›İ]\Â‚[›İ]\È\™H™YÚ\İ\™Y]HØ\KİŒX™Yš^ˆH[\˜Xİ]™HİØYÙÙ\ˆRH\È]Ø\KÙØÜØ[™™QØÈ]Ø\KÜ™YØØ‚‚Ÿ›İ]\ˆ™Yš^š[HÙ^H[™Ú[ÈŸKKKKKKKKKKKKKK_KKKKK_KKKKKKKKKKKKKK_ŸÚX[X[œXÑUÚX[8 %ˆ[™È
+È™\œÚ[ÛˆŸİÛÛËÜİ]\ØÛÛËœX\İÈ[^\›˜[ÛÛ]˜Z[Xš[]HŸØ\ÜÙ\ÜÛY[Ø\ÜÙ\ÜÛY[ËœX[Ô•QÈÑUØ\ÜÙ\ÜÛY[ËÜİ]ØŸØ\ÜÙ\ÜÛY[ËŞÚYKÜØØ[œØØØ[œËœXÔÕİ\ÈØØ[ÈÑU\İÈ›ØœÈŸÜØØ[œËŞÚ›Ø—ÚYXØØ[œËœXÑUİ]\ÎÈÔÕ‹‹‹ØØ[˜Ù[ÈÑU‹‹‹ÛÙÜØŸØ\ÜÙ\ÜÛY[ËŞÚYKÜØÛÜXØÛÜKœXØÛÜH[HÔ•QÈÔÕ‹‹‹İ˜[Y]XŸØ\ÜÙ\ÜÛY[ËŞÚYKÜ›ÙÜ™\ÜØ›ÙÜ™\ÜËœXÑUÛ[™ÎÈÔÈİÜØÙX”ÛØÚÙ]ŸØ\ÜÙ\ÜÛY[ËŞÚYKØ\ÜÙ]Ø™XÛÛ›˜Z\ÜØ[˜ÙKœX\ØÛİ™\™Y\ÜÙ]ÈŸØ\ÜÙ\ÜÛY[ËŞÚYKÙ[™Ú[Ø™XÛÛ›˜Z\ÜØ[˜ÙKœX\ØÛİ™\™Y[™Ú[ÈŸØ\ÜÙ\ÜÛY[ËŞÚYKİXÚ›ÛÙÚY\Ø™XÛÛ›˜Z\ÜØ[˜ÙKœX]XİYXÚ›ÛÙÚY\ÈŸØ\ÜÙ\ÜÛY[ËŞÚYKØİ™K\İ[[X\Xİ™KœXÕ‘HX]Ú\È›Üˆ[XÚ›ÛÙÚY\ÈŸÙš[™[™ÜØš[™[™ÜËœXÔ•QÈÔÕ‹‹‹İ˜[Y]XÈÔÕ‹‹‹Ü™]\İŸÙš[™[™ÜËÜÙ]™\š]K\İ]Øš[™[™ÜËœXÛİ[HÙ]™\š]HŸØ\ÜÙ\ÜÛY[ËŞÚYKÜ™\ÜØ™\ÜËœXÔÕÙ[™\˜]\È™\ÜŸÜ™\ÜØ™\ÜËœXÑU\İÈ™\ÜÎÈÑU‹‹‹ÙİÛ›ØYÈÔÕ‹‹‹Ü™YÙ[™\˜]XŸÜÙ][™ÜØÙ][™ÜËœXÑUØU\Ù][™ÜÈŸØİ™KÜÙX\˜Úİ™KœX•‘Ù^]ÛÜ™ÙX\˜ÚŸØİ™Kİ\]KZÙ]˜İ™KœXšYÙÙ\ˆÒTĞHÑUˆ\]H‚ˆÈÈÈËÈ\ÜÙ\ÜÛY[[Ù[\Â‚ˆÈÈÈÈİX™ÛXZ[ˆ\ØÛİ™\H
+˜XÚÙ[™Û[Ù[\ËÜ™XÛÛ›˜Z\ÜØ[˜ÙKÜİX™ÛXZ[—Ù\ØÛİ™\KœX
+B‚•Ü˜\ÈİX™š[™\Y\\˜ˆ^˜XİÈHÛXZ[ˆœ›ÛHH\™Ù]T“[œÈİX™š[™\ˆÚ]˜]H[Z][™È[™[Y[İ]\œÙ\È”ÓÓ“İ]][™ÚXÚÜÈXXÚ\ØÛİ™\™YİX™ÛXZ[ˆYØZ[œİHØÛÜSX[˜YÙ\˜ˆ™]\›œÈİX™ÛXZ[Ø[™Y]X]XÛ\ÜÈ[œİ[˜Ù\ÎÈXXÚ\È[ˆ[—ÜØÛÜX›YËˆYˆİX™š[™\ˆ\È›İ[œİ[Y™]\›œÈ[ˆ[\H\İÚ]H\ØÜš\]™HØ\›š[™È
+Ù\È›İ˜Z[H\ÙJK‚‚ˆÈÈÈÈ]™HÜİ]Xİ[Ûˆ
+˜XÚÙ[™Û[Ù[\ËÜ™XÛÛ›˜Z\ÜØ[˜ÙKÛ]™WÚÜİÙ]Xİ[Û‹œX
+B‚•Ü˜\ÈY\\˜ˆØ[È›Ø™WÚÜİ
+\›
+XÚXÚ‚ŒKˆšY\ÈH›Ú™Xİ\ØÛİ™\KÚÓH8 %Yˆ]˜Z[X›K[œÈ][™\œÙ\È”ÓÓ“‚Œ‹ˆ˜[È˜XÚÈÈH]ÛˆXœ˜\H›ÜˆHZ[š[X[ÑU‚‚”™]\›œÈ]™RÜİ™\İ[]XÛ\ÜÈÚ]ˆ™XXÚX›Xİ]\×ØÛÙX]XÙXœÙ\™\˜XÚ›ÛÙÚY\Ø™\ÜÛœÙWÚXY\œØ™Y\™XİØÚZ[˜‚‚ˆÈÈÈÈXÚ›ÛÙŞH]Xİ[Ûˆ
+˜XÚÙ[™Û[Ù[\ËÜ™XÛÛ›˜Z\ÜØ[˜ÙKİXÚ›ÛÙŞWÙ]Xİ[Û‹œX
+B‚”\™›Ü›\È]\›Z[š\İXÈš[™Ù\œš[[™Î‚‹H]XİÙœ›ÛWÚXY\œÊXY\œÊX8 %X]Ú\ÈYØZ[œİÙ\™\˜TİÙ\™YPXQÙ[™\˜]Ü˜[™İ\ˆXY\ˆ]\›œË‚‹H]XİÙœ›ÛWØ›ÙJ[
+X8 %ÙX\˜Ú\È›ÙH^›ÜˆXÚ›ÛÙŞHÚYÛ˜]\™\Ë‚‹H]XİÙœ›ÛWÚÛİ]]
+\ÜÙ]
+X8 %\œÙ\ÈHXÚ›ÛÙÚY\Ø[™ÙXœÙ\™\˜šY[Èœ›ÛHİ]]‚‹HY\XØ]J]Xİ[ÛœÊX8 %™[[İ™\È\XØ]HXÚ›ÛÙŞH˜[Y\Ë‚‚”ÚYÛ˜]\™\È\™HØYYœ›ÛH˜XÚÙ[™Ü™\Ûİ\˜Ù\Ëİ[™\˜Xš[]WÜ[\ËİXÚÜÚYÛ˜]\™\ËšœÛÛ˜‚‚ˆÈÈÈÈ[™Ú[X\\ˆ
+˜XÚÙ[™Û[Ù[\ËÛX\[™ËÙ[™Ú[ÛX\\‹œX
+B‚•™YH\ØÛİ™\HÛİ\˜Ù\È[ˆX\Ù[™Ú[Ê
+X‚ŒKˆÙ™]ÚÜ›Ø›İÊ
+X8 %™]Ú\ÈÜ›Ø›İË[™\œÙ\È[İÎ˜[™\Ø[İÎ˜[™\Ë‚Œ‹ˆÙ™]ÚÜÚ][X\
+
+X8 %™]Ú\ÈÜÚ][X\[[™\œÙ\ÈØÏ˜YÜË‚ŒËˆÜ[—ÚØ][˜J
+X8 %[œÈØ][˜PY\\˜Ú]Ü˜]Û\[™T“[Z]Ë‚‚[\ØÛİ™\™YT“È\™HØÛÜKXÚXÚÙY™Y›Ü™H™Z[™ÈİÜ™YˆY\XØ][ÛˆHÛY]ÙNÛ›Ü›X[^™Yİ\›X‚‚ˆÈÈÈÈÙXİ\š]HXY\œÈ
+˜XÚÙ[™Û[Ù[\Ëİ[™\˜Xš[]WØ\ÜÙ\ÜÛY[ÜÙXİ\š]WÚXY\œËœX
+B‚•\Y[ˆ˜[YY[\ËXXÚÚ]H[š\]YHQ
+ÒLX›İYÚÒLLØ
+KİXİ\™Yİ]][˜ÛY[™ÈÙ]™\š]KÛÛ™šY[˜ÙKÕĞTÔX\[™ÜËÕÑHQË[™™[YYX][ÛˆİZY[˜ÙN‚‚Ÿ[HQÚXÚÈŸKKKKKKKK_KKKKKK_ŸÒLHZ\ÜÚ[™ÈÕÈÛˆÈŸÒLˆÕÈX^XYÙHÌMLÍŒŸÒLÈZ\ÜÚ[™ÈÛÛ[TÙXİ\š]KTÛXŞHŸÒLÔÔ[İÜÈ[œØY™KZ[›[™XŸÒLHÔÔ[İÜÈ[œØY™KY]˜[ŸÒLˆZ\ÜÚ[™ÈÛXÚÚ˜XÚÚ[™È›İXİ[Ûˆ
+›ÈQœ˜[YKSÜ[ÛœÈÜˆÔÔœ˜[YKX[˜Ù\İÜœÊHŸÒLÈÙXZÈQœ˜[YKSÜ[ÛœÈ˜[YHŸÒLZ\ÜÚ[™ÈPÛÛ[U\KSÜ[ÛœÈŸÒLHPÛÛ[U\KSÜ[ÛœÈ›İ›ÜÛšY™˜ŸÒLLZ\ÜÚ[™È™Y™\œ™\‹TÛXŞHŸÒLLHZ\ÜÚ[™È\›Z\ÜÚ[ÛœËTÛXŞHŸÒLLˆÙ\™\ˆXY\ˆ\ØÛÜÙ\È™\œÚ[Ûˆ
+™YÙ^
+×—
+Ø
+HŸÒLLÈTİÙ\™YPHXY\ˆ™\Ù[‚ˆÈÈÈÈÓÔ”È\ÜÙ\ÜÛY[
+˜XÚÙ[™Û[Ù[\Ëİ[™\˜Xš[]WØ\ÜÙ\ÜÛY[ØÛÜœ×Ø\ÜÙ\ÜÛY[œX
+B‚”Ù[™ÈÑU™\]Y\İÈÚ]Ü˜YYÜšYÚ[˜XY\œÈ
+Î‹ËÙ]š[™^[\K˜ÛÛX[
+KˆÚXÚÜÈ›Ü‚‹HÓÔ”ËLNˆÚ[Ø\™PĞSÈ
+ÈÜ™Y[X[È
+›İ^Ú]X›H]Z\ØÛÛ™šYİ\™Y
+K‚‹HÓÔ”ËLˆ\˜š]˜\HÜšYÚ[ˆ™Y›XİYÚ]Ü™Y[X[È
+YÚÙ]™\š]JK‚‹HÓÔ”ËLÎˆ[ÜšYÚ[ˆ[İÙYÚ]Ü™Y[X[Ë‚‹HÓÔ”ËLˆ\˜š]˜\HÜšYÚ[ˆ™Y›XİYÚ]İ]Ü™Y[X[È
+İÈÙ]™\š]JK‚‚ˆÈÈÈÈÕ‘H[[YÙ[˜ÙB‚ŠŠ˜™ØÛY[œX
+Šˆ8 %]Y\šY\È•‘THŒ‹ˆ™\İ[È\™HŞš\XØXÚY]]KØİ™WØØXÚKŞÚÙ^]ÛÜ™KšœÛÛ‹™Ş˜ˆY˜][ÈÈİ\œËˆ˜[È˜XÚÈÈİ[HØXÚHYˆHTH\È[œ™XXÚX›KˆYˆ]™[ˆİ[HØXÚH\È[˜]˜Z[X›K™]\›œÈ[ˆ[\H\İ
+™]™\ˆ˜Z\Ù\ÊK‚‚ŠŠ˜Ú\ØWÚÙ]—ØÛY[œX
+Šˆ8 %İÛ›ØYÈH[ÒTĞHÑUˆØ][ÙÈ”ÓÓ‹ˆØXÚYØØ[H]]KØİ™WØØXÚKØÚ\ØWÚÙ]‹šœÛÛ˜ˆİ\œËˆ\×ÚÛ›İÛ—Ù^Ú]Y
+İ™WÚY
+XÙ\ÈHXİÛÚİ\‚‚ŠŠ˜İ™WØ\ÜÙ\ÜÛY[œX
+Šˆ8 %[œÈ•‘ÙX\˜Ú\È›ÜˆXXÚ]XİYXÚ›ÛÙŞK[ˆÚXÚÜÈXXÚÕ‘HYØZ[œİHÑUˆØ][ÙËˆ™\İ[È\™HÕ‘UXÚ™\İ[Øš™XİÈÚ]Õ‘SX]Ú][\Ëˆ[™\İ[È\™HYÙÙY\È™\]Z\š[™È[X[ˆ˜[Y][Û‹‚‚ˆÈÈÈË[YÜ˜][ÛœÈ
+ÛÛY\\œÊB‚[Y\\œÈ[š\š]œ›ÛH˜\ÙTØØ[›™\Y\\˜[ˆ˜\ÙWØY\\‹œX‚‚ŠŠÛÛ˜XİŠŠ‚‹HÛÛÛ˜[YX›Ü\B‹HØZ[Ø\™İ[Y[Ê\™Ù]ÛÛ™šYÊHOˆ\İÜİ—X8 %[Ø^\È[ˆ\™İ[Y[\œ˜^K™]™\ˆÚ[UYX‹H\œÙWÛİ]]
+˜]Îˆ^Xİ][Û”™\İ[
+HOˆ\İÙXİX‹H›Ü›X[^™WÙš[™[™ÜÊ\œÙY
+HOˆ\İÙXİX‚ŠŠ”Ú\™Y^Xİ]J
+XY]Ù
+Šˆ[ˆ˜\ÙTØØ[›™\Y\\˜‚ŒKˆÚXÚÜÈ]˜Z[Xš[]NÈ™]\›œÈ˜Z[\™H™\İ[[[YYX][HYˆÛÛ›İ›İ[™‚Œ‹ˆØ[ÈØZ[Ø\™İ[Y[Ê
+X‚ŒËˆ[œÈ\Ş[˜Ú[Ë˜Ü™X]WÜİXœ›ØÙ\Ü×Ù^XÊ
+XÚ]TX›Üˆİİ]Üİ\œ‹‚ˆ\Y\È[Y[İ]šXH\Ş[˜Ú[ËØZ]Ù›ÜŠ
+X‚KˆÛˆ[Y[İ]Ú[ÈH›ØÙ\ÜË‚‹ˆ™]\›œÈ^Xİ][Û”™\İ[
+İXØÙ\ÜË^]ØÛÙKİİ]İ\œ‹\˜][Û—ÜÙXÛÛ™ÊX‚‚ŸY\\ˆÛÛİ]]›Ü›X]›İ\ÈŸKKKKKKKK_KKKKK_KKKKKKKKKKKKK_KKKKKK_ŸİX™š[™\Y\\˜İX™š[™\ˆ”ÓÓ“ÈZ[ˆ^^˜XİÈÜİÛİ\˜ÙXšY[ÈŸY\\˜›Ú™Xİ\ØÛİ™\KÚ”ÓÓ“\È]Û‹[Xœ˜\H˜[˜XÚÎÈ]XİÈÜ›Û™Èš[˜\HŸ›X\Y\\˜›X\S
+[ÖX
+H\œÙ\ÈÚ][™]™YK‘[[Y[™YXŸØ][˜PY\\˜Ø][˜H”ÓÓ“\™Ø\]\MKX^İ\›ÏLLÈ^ÛY\ÈÙÛİ]Ù[]H]\›œÈ‚ŠŠ–TY\\ŠŠˆ›È[\[Y[][Ûˆš[H^\İËˆHÛÛØÛÛ™šYËX[[[™ÛÛX[˜YÙ\˜™Y™\™[˜ÙHÕĞTÔT]˜XÚÙ[™Ú[YÜ˜][ÛœËØ\È›È˜\ØY\\‹œXˆ\ÙHˆÙˆHÜ˜Ú\İ˜]Üˆ^XÚ]H˜Z\Ù\È\ÙTÚÚ\Y
+–TÓXÛZHØØ[›™\ˆ[YÜ˜][Ûˆ›İY][\[Y[YŠX‚‚ˆÈÈÈËH™\Ü[™Â‚ŠŠ˜™\ÜÙÙ[™\˜]Ü‹œX
+ŠˆÜ˜Ú\İ˜]\ÈH[\[[™N‚ŒKˆÜ™X]\ÈH™\Üˆ›İÈÚ]İ]\ÈÑS‘TUS‘Ø‚Œ‹ˆØ[ÈZ[Ü™\ÜÙ]J
+XÈÛÛXİ[\ÜÙ\ÜÛY[]Hœ›ÛHH]X˜\ÙH[ÈH™\Ü]X]XÛ\ÜË‚ŒËˆ]\›Z[™\ÈHİ]]]ˆ]KÜ™\ÜËŞØ\ÜÙ\ÜÛY[ØÛÙ_KŞÜ™\ÜØÛÙ_WİÓŸKœ˜‚ˆØ[ÈÙ[™\˜]WÜŠ™\ÜÙ]Kİ]]Ü]
+X‚KˆØ[È˜[Y]WÜ™\Ü
+
+XÈ™\šYHHˆÚ^™H[™İXİ\™K‚‹ˆÛÛ\]\ÈÒKLMˆ\Ú[™\]\ÈH™\Ü›İÈÈİ]\ÈÓÓTUQ‚‚ŠŠ˜—ÙÙ[™\˜]Ü‹œX
+Šˆ\Ù\È™\ÜX‰ÜÈ˜\ÙQØÕ[\]XÚ]ÛÈYÙH[\]\Î‚‹HÛİ™\˜8 %[\YÙK›ÈXY\‹Ù›Ûİ\‹‚‹H›ÙX8 %Ú][›š[™ÈXY\ˆ
+\šÈ˜]H˜\‹™\ÜÛÙKÛ\ÜÚYšXØ][ÛŠH[™›Ûİ\ˆ
+Û\ÜÚYšXØ][Û‹Ü™Ø[š^˜][Û‹YÙH[X™\ŠK‚‚”™\ÜİXİ\™H›Üˆ[İXÚšXØ[‚ŒKˆÛİ™\ˆYÙBŒ‹ˆX›HÙˆÛÛ[È
+]]ËYÙ[™\˜]Yœ›ÛHXY[™Èİ[\ÊBŒËˆ^Xİ]]™Hİ[[X\BˆØÛÜH[™Y]ÙÛÙŞBKˆš\ÚÈİ[[X\H
+X›HÙˆš[™[™ÜÈHÙ]™\š]JB‹ˆÕĞTÔÛİ™\˜YÙBËˆ]Z[Yš[™[™ÜÈ
+Û™HÙXİ[Ûˆ\ˆš[™[™ÊBˆ™[YYX][Ûˆ›ØYX\Kˆ\[™XÙ\Â‚‘›Üˆ^Xİ]]™WÜİ[[X\XˆÛİ™\‹ĞË^Xİ]]™Hİ[[X\Kš\ÚÈİ[[X\K™[YYX][Ûˆ›ØYX\‚‚•Hˆ\Ù\È][PZ[
+
+X
+ÛÈ\ÜÙ\ÊHÛÈHĞÈØ[ˆ™Y™\™[˜ÙHÛÜœ™XİYÙH[X™\œË‚‚ˆÈÈÈËŒL\œ›Üˆ[™[™Â‚‹H›İ]H[™\œÈ™]\›ˆ^Ù\[Û˜Ú]ÜXÚYšXÈİ]\ÈÛÙ\È›Üˆ^XİY\œ›ÜœÈ
+KËŒŠK‚‹HHÛØ˜[\™^Ù\[Û—Ú[™\Š^Ù\[ÛŠXØ]Ú\È]™\][™È[ÙH[™™]\›œÈÈ™]Z[ˆ[ˆ[\›˜[\œ›ÜˆØØİ\œ™YˆÚXÚÈÙ\™\ˆÙÜÈ›Üˆ]Z[ËˆŸXÚ]İ]\ÈLˆH[˜XÙX˜XÚÈ\ÈÙÙÙY‚‹H]X˜\ÙHÙ\ÜÚ[Ûˆ˜Z[\™\ÈšYÙÙ\ˆ›Û˜XÚÈ[ˆÙ]ÙŠ
+X	ÜÈ^Ù\[Ûˆ[™\‹‚‹HÛÛY\\ˆ˜Z[\™\È™]\›ˆ[ˆ^Xİ][Û”™\İ[
+İXØÙ\ÜÏQ˜[ÙK\œ›ÜK‹‹ŠX8 %™]™\ˆ˜Z\ÙKˆØ[\œÈXÚYHÚ]ÈÈÚ]˜Z[\™\Ë‚‹H\ÙH˜Z[\™\È[ˆHÜ˜Ú\İ˜]Üˆ\™HØ]YÚÙÙÙY[™İÜ™Y\È›Ø”İ]\Ë‘RSQÛˆHØØ[ˆ›Ø‹ˆH\ÜÙ\ÜÛY[™XXÚ\ÈÓÓTUQ]™[ˆYˆ[™]šYX[\Ù\È˜Z[
+^Ù\ØÛÜU˜[Y][Û‘\œ›Ü˜[ˆ\ÙHHÚXÚ\È˜][
+K‚‚‹KKB‚ˆÈÈˆœ›Û[™‚ˆÈÈÈŒH\˜Ú]Xİ\™H[™XÚ›ÛÙÚY\Â‚ŸXÚ›ÛÙŞH™\œÚ[Ûˆ›ÛHŸKKKKKKKKKK_KKKKKKKK_KKKKK_Ÿ™XXİNŒËŒHRHœ˜[Y]ÛÜšÈŸ\TØÜš\K‹Œˆ\HØY™]HŸš]HKŒLZ[ÛÛ[™]ˆÙ\™\ˆŸZ[Ú[™ÔÔÈËŒNH][]KYš\œİİ[[™ÈŸ™XXİ›İ]\ˆÓHËŒNˆÛY[\ÚYH›İ][™ÈŸXÚYH™XXİKÍËŒXÛÛˆXœ˜\HŸ^[ÜÈKŒŒKŒH\İY\È\[™[˜ŞH]\KØ\Ù\È˜]]™H™]Ú‚ˆÈÈÈŒˆ[HÚ[[™›İ][™Â‚ŠŠ˜Ü˜ËÛXZ[‹Ş
+Šˆ™[™\œÈ\Ï˜[ˆ™XXİ”İšXİ[ÙXÈHÜ›Ûİ]ˆ[ˆ[™^š[‚‚ŠŠ˜Ü˜ËĞ\Ş
+ŠˆYš[™\È[›İ]\È[œÚYHHœ›İÜÙ\”›İ]\˜‚‚˜‹È8¡¤ˆ\Ú›Ø\™‹Ø\ÜÙ\ÜÛY[È8¡¤ˆ\ÜÙ\ÜÛY[È\İ‹Ø\ÜÙ\ÜÛY[ËÛ™]È8¡¤ˆ™]Ğ\ÜÙ\ÜÛY[›Ü›B‹Ø\ÜÙ\ÜÛY[ËÎšY8¡¤ˆ\ÜÙ\ÜÛY[]Z[È
+›ÙÜ™\ÜÈ
+ÈØØ[ˆÛÛ›Û
+B‹Ø\ÜÙ\ÜÛY[ËÎšYÜ™XÛÛˆ8¡¤ˆ™XÛÛ›˜Z\ÜØ[˜ÙH™\İ[Â‹Ùš[™[™ÜÈ8¡¤ˆš[™[™ÜÈ\İ‹Ùš[™[™ÜËÛ™]È8¡¤ˆ™]Ñš[™[™È›Ü›B‹Ùš[™[™ÜËÎšY8¡¤ˆš[™[™Ñ]Z[‹Ü™\ÜÈ8¡¤ˆ™\ÜÈ\İ‹İÛÛÈ8¡¤ˆÛÛÈ]˜Z[Xš[]B‹ÜÙ][™ÜÈ8¡¤ˆ\XØ][ÛˆÙ][™ÜÂ˜‚[›İ]\È\™HÜ˜\Y[ˆ^[İ]Ï˜ÚXÚ™[™\œÈÚYX˜\ˆÏ˜ÛˆHY[™İ]]Ï˜
+Hİ\œ™[YÙJHÛˆHšYÚ‚‚ˆÈÈÈŒÈ^[İ][™˜]šYØ][Û‚‚ŠŠ˜^[İ]Ş
+Šˆ8 %›^\ØÜ™Y[˜ÛÛZ[™\ˆÚ]HÚYX˜\ˆÏ˜ÛˆHY[™HØÜ›ÛX›HXZ[˜Ú]M˜Y[™ÈÛˆHšYÚ‚‚ŠŠ˜ÚYX˜\‹Ş
+Šˆ8 %š^Y]ÚYY˜]šYØ][ÛˆÚ][šÜÈÈ[YÙ\Ëˆ\Ù\ÈXÚYK\™XXİXÛÛœËˆHXİ]™H›İ]H\ÈYÚYÚY\Ú[™È™XXİ›İ]\‰ÜÈ˜]“[šØ‚‚ˆÈÈÈYÙ\Â‚ŠŠ˜\Ú›Ø\™Ş
+Šˆ8 %™]Ú\È\ÜÙ\ÜÛY[İ]È
+Ø\ÜÙ\ÜÛY[ËÜİ]Ø
+KÙ]™\š]Hİ]È
+Ùš[™[™ÜËÜÙ]™\š]K\İ]Ø
+K™XÙ[\ÜÙ\ÜÛY[Ë™XÙ[š[™[™ÜË[™ÛÛ]˜Z[Xš[]Kˆ\Ü^\ÈÛİ[Ø\™È[™X›\ËˆYˆ›È\ÜÙ\ÜÛY[È^\İÚİÜÈHÜ™X]Hš\œİ\ÜÙ\ÜÛY[ˆ[\Hİ]K‚‚ŠŠ˜\ÜÙ\ÜÛY[ËŞ
+Šˆ8 %YÚ[˜]Y\İÙˆ\ÜÙ\ÜÛY[ÈÚ]İ]\Èš[\‹ˆXXÚ›İÈ[šÜÈÈ\ÜÙ\ÜÛY[]Z[Ø‚‚ŠŠ˜™]Ğ\ÜÙ\ÜÛY[Ş
+Šˆ8 %][KYšY[›Ü›KˆİX›Z]ÈÈ\ÜÙ\ÜÛY[Ù\šXÙK˜Ü™X]J
+XˆÙ^HšY[Îˆ˜[YKÜ™Ø[š^˜][Û‹\™Ù]T“
+˜[Y]YÈİ\Ú]‹ËØÜˆÎ‹ËØ
+K[š\›Û›Y[ØØ[ˆ›Ùš[K\ØÜš\[Û‹]]Üš^˜][ÛˆÚXÚØ›ŞÕĞTÔİ[™\™ËØÛÜH[šY\Ë‚‚ŠŠ˜\ÜÙ\ÜÛY[]Z[ËŞ
+Šˆ8 %H[ÜİÛÛ\^YÙKˆ\Ü^\Î‚‹H\ÜÙ\ÜÛY[Y]Y]H
+\™Ù][š\›Û›Y[›Ùš[K]]Üš^˜][Ûˆİ]\ÊK‚‹Hİ\ØØ[ˆÈØ[˜Ù[ØØ[ˆÈ™Yœ™\Ú]ÛœË‚‹H]]Üš^˜][ÛˆØ\›š[™ÈYˆ]]Üš^˜][Û—ØÛÛ™š\›YY\È˜[ÙK‚‹H]™HØØ[ˆ›ÙÜ™\ÜÈ[™[
+\ÙH›ÙÜ™\ÜÈ˜\‹\‹Z›Øˆİ]\ÈİËXİ]š]HÙÊK‚‹H]]Üš^™YØÛÜH[šY\Ë‚‚•\Ù\È›İÛ[™È
+›ÙÜ™\ÜÔÙ\šXÙK™Ù]
+
+X
+H[™ÙX”ÛØÚÙ]
+›ÙÜ™\ÜÔÙ\šXÙKœİXœØÜšX™J
+X
+KˆHÙX”ÛØÚÙ]\ÈÜ[™Y]]ÛX]XØ[HÚ[ˆH\ÜÙ\ÜÛY[İ]\È\È[›š[™ØˆÛˆÙX”ÛØÚÙ]ÛÜÙH
+\›Z[˜[İ]\È™XXÚY
+K]˜[È˜XÚÈÈØY\ÜÙ\ÜÛY[
+
+X[™ØY›ÙÜ™\ÜÊ
+X‚‚ŠŠ˜™XÛÛ›˜Z\ÜØ[˜ÙKŞ
+Šˆ8 %\Ü^\È\ÜÙ]Ë[™Ú[Ë[™XÚ›ÛÙÚY\È\ØÛİ™\™Y›Üˆ[ˆ\ÜÙ\ÜÛY[ˆ™]Ú\Èœ›ÛHØ\ÜÙ]ØÙ[™Ú[ØİXÚ›ÛÙÚY\Ø‚‚ŠŠ˜š[™[™ÜËŞ
+Šˆ8 %š[\˜X›H\İ
+H\ÜÙ\ÜÛY[Ù]™\š]K˜[Y][Ûˆİ]\ÊKˆ[šÜÈÈš[™[™Ñ]Z[‚‚ŠŠ˜š[™[™Ñ]Z[Ş
+Šˆ8 %[š[™[™È\Ü^HÚ]˜[Y]K™]\İ[™İ]\È\]HXİ[ÛœË‚‚ŠŠ˜™\ÜËŞ
+Šˆ8 %\İÈ™\ÜË›İšY\ÈÙ[™\˜]H›Ü›H
+™\Ü\K™\\™YKÛ\ÜÚYšXØ][ÛŠK[™İÛ›ØY]Û‹‚‚ŠŠ˜ÛÛËŞ
+Šˆ8 %™]Ú\ÈÑUİÛÛËÜİ]\Ø[™\Ü^\ÈHX›HÙˆÛÛ]˜Z[Xš[]K™\œÚ[Û‹[™]›Ü›H›İ\Ë‚‚ŠŠ˜Ù][™ÜËŞ
+Šˆ8 %™]Ú\ÈÑUÜÙ][™ÜØ[™[İÜÈ\][™È˜[Y\ÈšXHUÜÙ][™ÜËŞÚÙ^_X‚‚ˆÈÈÈHÙ\šXÙ\È^Y\‚‚ŠŠ˜Ü˜ËÜÙ\šXÙ\ËØ\KØ
+Šˆ8 %˜\ÙHÜ˜\\ˆ\›İ[™™]Úˆ[™\]Y\İÈÛÈÈØ\KİŒX
+™[]]™HT“›ŞYYHš]JKˆ›İÜÈ\Q\œ›ÜŠİ]\Ë]Z[
+XÛˆ›Û‹L™\ÜÛœÙ\Ë‚‚ŠŠ˜\ÜÙ\ÜÛY[Ù\šXÙKØ
+Šˆ8 %Ü˜\È\ÜÙ\ÜÛY[Ô•Q[™Ú[È[™İ\ØØ[˜‚‚ŠŠ˜š[™[™ÔÙ\šXÙKØ
+Šˆ8 %Ü˜\Èš[™[™ÈÔ•Q[™Ù]™\š]Hİ]Ë‚‚ŠŠ˜›ÙÜ™\ÜÔÙ\šXÙKØ
+Šˆ\Ù\ÈHœ›İÜÙ\ˆÜİ›ÜˆH›ÙÜ™\ÜÈÙX”ÛØÚÙ]›İYÚHš]H›ŞK‚‚ŠŠ˜™XÛÛ”Ù\šXÙKØ
+Šˆ8 %Ü˜\È\ÜÙ]ËÙ[™Ú[ËİXÚ›ÛÙÚY\È[™Ú[Ë‚‚ˆÈÈÈˆ\HŞ\İ[B‚ŠŠ˜Ü˜Ëİ\\ËÚ[™^Ø
+Šˆ8 %Yš[™\È\TØÜš\[\™˜XÙ\È]Z\œ›ÜˆH˜XÚÙ[™Y[XÈØÚ[X\Îˆ\ÜÙ\ÜÛY[š[™[™ØØÛÜQ[XÛÛİ]\ØX[™\ÜÛœÙX]Ëˆ[[[Y\˜][ÛœÈ
+\ÜÙ\ÜÛY[İ]\ØÙ]™\š]X]ËŠH\™HYš[™Y\È\TØÜš\[š[Ûˆ\\Ë‚‚ˆÈÈÈÈİ[[™Â‚•Z[Ú[™ÔÔÈÚ]Hİ\İÛH\šÈ[YKˆİ\İÛHÔÔÈÛ\ÜÙ\È
+˜‹\š[X\X˜‹\ÙXÛÛ™\X˜‹Y[™Ù\˜˜Ø\™]ËŠH\™HYš[™Y[ˆÜ˜ËÜİ[\ËÙÛØ˜[Ë˜ÜÜØˆH[YH\Ù\Èİ\™˜XÙKJ˜ÛÛÜœÈ
+İ\İÛHZ[Ú[™[]JH[™^XXØÙ[›ÜˆYÚYÚË‚‚ˆÈÈÈZ[‚˜˜\Ú˜Ùœ›Û[™›œH[ˆZ[ÈØÈXˆ	‰ˆš]HZ[˜‚“İ]]ÛÙ\ÈÈœ›Û[™Ù\İØˆHZ[\ÜÙ]È\™HHÚ[™ÛH[™^J‹šœØ[™[™^J‹˜ÜÜØ[™KˆH˜XÚÙ[™Ù\È
+Š››İ
+Šˆİ\œ™[HÙ\™HHZ[œ›Û[™8 %[ˆ›ÙXİ[Ûˆ\Ş[Y[H™]™\œÙH›ŞH
+™Ú[
+HÜˆX[X[Ù\š[™ÈÛİ[™H™\]Z\™Yˆ›Üˆ]™[ÜY[Hš]H]ˆÙ\™\ˆ[™\È[œ›Û[™™\]Y\İË‚‚‹KKB‚ˆÈÈKˆÛÛ™šYİ\˜][Û‚‚ˆÈÈÈKŒH™[˜[™˜XÚÙ[™ØÛÛ™šYËœX‚•HÛ›H[[YHÛÛ™šYİ\˜][ÛˆÛİ\˜ÙHH˜XÚÙ[™™XYÈ\È[š\›Û›Y[˜\šXX›\È[™H™[˜š[H]XÚİ]š]KË™[˜ˆÛÜH™[‹™^[\XÈ™[˜[™Y]]‚‚ŠŠÜš]XØ[ÛÛ™šYİ\˜][Ûˆ]]\İ™HÙ]›ÜˆHÛÜšÚ[™È[œİ[][ÛŠŠ‚‚˜[šBTÔÔ•NÈ]\İX]Úš]K˜ÛÛ™šYËÈ›ŞH\™Ù]Ü”ÑPÔ‘UÒÑVOOÛ™Ë\˜[™ÛK\İš[™ÏˆÈÚ[™ÙHœ›ÛHH[œÙXİ\™HY˜][‘UPTÑWÕT“\Ü[]JØZ[ÜÜ[]N‹ËËË‹Ù]KÙ]X˜\ÙKÕ[š]š]K™‚“•‘ĞTWÒÑVOHÈÜ[Û˜[ÈX]™H›[šÈ›Üˆ[›Û[[İ\È•‘XØÙ\ÜÈ
+˜]K[[Z]Y
+B˜‚ŠŠ•ÛÛ]ÊŠˆ8 %X]™H›[šÈÈš[™HÛÛ[ˆUˆÙ]YˆÛÛÈ\™H[œİ[Y[ˆ›Û‹\İ[™\™ØØ][ÛœÎ‚‚˜[šB““PTÑVPÕUP“OB”ÕP‘’S‘T—ÑVPÕUP“OB’ÑVPÕUP“OB’ĞUSWÑVPÕUP“OB–TÑVPÕUP“OB“•PÓRWÑVPÕUP“OB•TÕÔÓÑVPÕUP“OB˜‚ˆÈÈÈKŒˆÛÛ™šYËÜØØ[—Ü›Ùš[\ËX[[‚‘Øİ[Y[ÈH™YHØØ[ˆ›Ùš[\ËˆHÜ˜Ú\İ˜]ÜˆÙ\È›İİ\œ™[H™XY\Èš[H][[YH8 %H[İÙY[Ù[\È\İY\™H™\™\Ù[H[[™Y™Z]š[ÜˆÛ˜ÙH[\Ù\È\™H[\[Y[YˆH˜]H[Z]È[™\˜][ÛœÈ\™H^™\ÜÙY[ˆÛÛ™šYËœXÙ][™ÜÈY˜][Ë‚‚ˆÈÈÈKŒÈÛÛ™šYËİÛÛØÛÛ™šYËX[[‚‘Øİ[Y[ÈÛÛ^Xİ]X›H˜[Y\Ë™\œÚ[Û‹XÚXÚÈ\™İ[Y[ËY˜][›YÜË[™\›İ™YÙ^ÛYYXÛZHYÜËˆ›İ[[YK[ØYY8 %HÛÛX[˜YÙ\˜Û\ÜÈ\È\È[™›Ü›X][Ûˆ\™ÛÙY[ˆ]ÈÕÓÓÔ‘QÒTÕ–X\İ‚‚ˆÈÈÈKÛÛ™šYËÜÙ][™ÜËX[[‚‘Øİ[Y[ÈY˜][˜[Y\È›ÜˆÙ^HÙ][™ÜËˆ›İ[[YK[ØYY8 %\ÙHØ[YH˜[Y\È\™H^™\ÜÙY\È]ÛˆY˜][È[ˆÛÛ™šYËœX‚‚ˆÈÈÈKHš]H›ŞH
+œ›Û[™İš]K˜ÛÛ™šYËØ
+B‚•Hš]H]ˆÙ\™\ˆ›ŞY\È[™\]Y\İÈİ\[™ÈÚ]Ø\XÈ‹ËÖÎŒWNˆ\È›ŞHÛ›HÜ\˜]\È\š[™È]™[ÜY[
+œH[ˆ]˜
+Kˆ]YX[œÈHœ›Û[™Ø[ˆØ[Ø\KİŒKØ\ÜÙ\ÜÛY[Ø[™š]HÚ[›ÜØ\™]È‹ËÖÎŒWNØ\KİŒKØ\ÜÙ\ÜÛY[Ø‚‚•HÙX”ÛØÚÙ]ÛY[\Ù\ÈHØ[YH›ŞH\ÈH‘TÕTK‚‚ˆÈÈÈKˆ\›Ú™XİÛ[‚ÛÛ™šYİ\™\Î‚‹H]\İ\İ]
+˜XÚÙ[™İ\İØ
+K\Ş[˜Ú[È[ÙH
+]]Ø
+K‚‹HY™˜[\ˆ
+]ÛˆËŒL‹[™H[™İLÙ[XİY[\ÈKÕËÑ‹ÒKÕTĞ‹ÔËYÛ›Ü™\ÈÌLKÔÍŒËÔÍŒÊK‚‹H^\X\HÚXÚÙ\ˆ
+]ÛˆËŒL‹›Û‹\İšXİYÛ›Ü™WÛZ\ÜÚ[™×Ú[\ÜÏ]YX
+K‚‚‹KKB‚ˆÈÈ‹ˆ]B‚ˆÈÈÈ‹ŒH]X˜\ÙH
+ÔS]JB‚•H]X˜\ÙHš[H\ÈXÚİ]š]KÙ]KÙ]X˜\ÙKÕ[š]š]K™˜ˆ]\ÈÜ™X]Y]]ÛX]XØ[HH[š]ÙŠ
+XÛˆš\œİİ\\Yˆ]Ù\È›İ^\İˆØÚ[XHX[˜YÙ[Y[\ÈÜ™X]WØ[
+›İ[[XšXÈZYÜ˜][ÛœÊKˆHZYÜ˜][ÛœËØ\™XİÜH^\İÈ]ÛÛZ[œÈ›ÈZYÜ˜][Ûˆš[\È8 %ØÚ[XHÚ[™Ù\È™\]Z\™HX[X[X›H[\˜][ÛœÈÜˆ]X˜\ÙH™XÜ™X][Û‹‚‚•™YH]X˜\ÙHš[\È^\İÛˆ\ÚÎ‚‹H[š]š]K™˜8 %HXİ]™H]X˜\ÙH
+X]Ú\ÈÛÛ™šYËœXY˜][T“
+K‚‹HXÚİ]š]K™˜8 %œ›ÛH[ˆX\›Y\ˆ˜[Z[™È]\˜][ÛÈ›İ™Y™\™[˜ÙY[ˆİ\œ™[ÛÙK‚‹HØØ[˜\™˜8 %œ›ÛHHÜšYÚ[˜[›Ú™Xİ˜[YNÈ›İ™Y™\™[˜ÙY[ˆİ\œ™[ÛÙK‚‚ˆÈÈÈ‹Œˆ]šY[˜ÙHš[\Â‚”İÜ™Y]]KÙ]šY[˜ÙKŞØ\ÜÙ\ÜÛY[ØÛÙ_KŞÙš[™[™×ÚYKŞÙš[[˜[Y_XˆÜ™Ø[š^™YH\ÜÙ\ÜÛY[ÛÙK[ˆHš[™[™ÈQˆH]šY[˜ÙWÛX[˜YÙ\‹œX™]\›œÈH™[]]™H]]\ÈİÜ™Y[ˆH]šY[˜ÙK™š[WÜ]ˆÛÛ[[‹ˆHXœÛÛ]H]\È™XÛÛœİXİYH™\[™[™ÈÙ][™ÜË™]šY[˜ÙWÙ\˜‚‚ˆÈÈÈ‹ŒÈ™\ÜÂ‚”İÜ™Y]]KÜ™\ÜËŞØ\ÜÙ\ÜÛY[ØÛÙ_KŞÜ™\ÜØÛÙ_WİÓŸKœ˜ˆH™\Ü™š[WÜ]ˆÛÛ[[ˆİÜ™\ÈHXœÛÛ]H]ˆˆš[\È\™HÙ\™YšXHİ™X[Z[™Ô™\ÜÛœÙXœ›ÛHHÜ™\ÜËŞÚYKÙİÛ›ØY[™Ú[‚‚ˆÈÈÈ‹ÙÜÂ‚“ÙÈš[Nˆ]KÛÙÜËÕ[š]š]K›ÙØˆ›İ]Y]LP‹ÙY\[™ÈH˜XÚİ\ËˆHÙÙÚ[™×ØÛÛ™šYËœX›Ü›X]ÈXXÚ[™H\Î‚‚˜ŒŒKLKLMULŒŒS‘“È[š]š]K˜ÛÜ™K›Ü˜Ú\İ˜]Üˆ\ÜÙ\ÜÛY[	Û˜[YIÈİ\Y˜‚•\™\\HÙÙÙ\œÈ
+]šXÛÜ›‹˜XØÙ\ÜØÜ[[Ú[^K™[™Ú[™X
+H\™Hİ\™\ÜÙYÈĞT“’S‘Ø]™[‚‚ˆÈÈÈ‹HÕ‘HØXÚB‚“ØØ]Y]]KØİ™WØØXÚKØ‚‹HÚ\ØWÚÙ]‹šœÛÛ˜8 %[ÒTĞHÑUˆØ][ÙÈ\ÈİÛ›ØYY”ÓÓ‹‚‹HÚÙ^]ÛÜ™KšœÛÛ‹™Ş˜8 %•‘ÙX\˜Ú™\İ[È\ˆÙ^]ÛÜ™Şš\XÛÛ\™\ÜÙY‚‚•Y˜][ÈÈİ\œÈ›Üˆ›İˆHØXÚH\™XİÜH\ÈÜ™X]YÛˆ[X[™H›İÕ‘HÛY[[Ù[\Ë‚‚ˆÈÈÈ‹ˆ]H›İÈİ[[X\B‚˜’™\ÜÛœÙHXY\œËĞ›ÙBˆ8¡¤Â•XÚ›ÛÙŞH]Xİ[Ûˆ
+]XİÙœ›ÛWÚXY\œË]XİÙœ›ÛWØ›ÙJBˆ8¡¤Âœ™\İ[Û›Ü›X[^™\‹œ\œÚ\İİXÚ›ÛÙŞJ
+H8¡¤ˆXÚ›ÛÙÚY\ÈX›B‚”İX™š[™\ˆİ]]
+”ÓÓ“
+Bˆ8¡¤Â”İX™ÛXZ[Ø[™Y]HØš™XİÂˆ8¡¤Âœ™\İ[Û›Ü›X[^™\‹œ\œÚ\İÜİX™ÛXZ[—ØØ[™Y]J
+H8¡¤ˆ\ÜÙ]ÈX›B‚’Ø][˜KÜ›Ø›İËÜÚ][X\[ˆ8¡¤Â‘\ØÛİ™\™Y[™Ú[Øš™XİÂˆ8¡¤Âœ™\İ[Û›Ü›X[^™\‹œ\œÚ\İÙ[™Ú[
+
+H8¡¤ˆ[™Ú[ÈX›B‚”ÙXİ\š]HXY\ˆÈÓÔ”ÈÈÛÛÚÚYHÚXÚÜÂˆ8¡¤Â“›Ü›X[^™Yš[™[™ÈØš™XİÂˆ8¡¤Â™š[™[™×Û›Ü›X[^™\‹œ\œÚ\İÙš[™[™Ê
+H8¡¤ˆš[™[™ÜÈX›H
+š[™[™×ØÛÙHHTS““ŠB‚™š[™[™ÜÈX›H8¡¤ˆ™\ÜÙ]KœH8¡¤ˆ—ÙÙ[™\˜]Ü‹œH8¡¤ˆ]KÜ™\ÜËË‹‹œ‚˜‚‹KKB‚ˆÈÈËˆØÜš\È[™]]ÛX][Û‚‚ˆÈÈÈØÜš\ËÜÙ]\İÚ[™İÜËœÌX‚ŠŠ”\œÜÙNŠŠˆÛ™K\ÚİÚ[™İÜÈÙ]\‚ŠŠ•šYÙÙ\™YNŠŠˆX[X[^Xİ][Ûˆ
+—ØÜš\×Ù]\İÚ[™İÜËœÌXœ›ÛH›Ú™Xİ›Ûİ
+K‚ŠŠ•Ú]]Ù\ÎŠŠ‚ŒKˆÚXÚÜÈ]ÛˆËŒLŠÈ\È[ˆU‚Œ‹ˆÚXÚÜÈ›ÙKšœÈN
+È\È[ˆU‚ŒËˆÜ™X]\È™[˜Ú]]Ûˆ[H™[ˆ™[˜Yˆ]Ù\Û‰İ^\İ‚ˆ[œİ[È]Ûˆ\[™[˜ÚY\Îˆ™[—ØÜš\×\™^H[œİ[\ˆ™\]Z\™[Y[Ë‚Kˆ[œİ[È›ÙKšœÈ\[™[˜ÚY\ÎˆÙœ›Û[™	‰ˆœH[œİ[K[YØXŞK\Y\‹Y\Ø‚‹ˆ[š]X[^™\ÈH]X˜\ÙNˆ™[—ØÜš\×]Û‹™^HØÜš\×[š]X[^™WÙ]X˜\ÙKœX‚ËˆÛÜY\È™[‹™^[\XÈ™[˜Yˆ™[˜Ù\Û‰İ^\İ‚ŠŠ“İ]]ÎŠŠˆHÛÛ™šYİ\™Y[š\›Û›Y[™XYHÈ[‹‚ŠŠ‘\[™[˜ÚY\ÎŠŠˆ]ÛˆËŒLŠË›ÙKšœÈN
+Ë‚‚ˆÈÈÈØÜš\ËÜÙ]\Û[^œÚ‚ŠŠ”\œÜÙNŠŠˆÛ™K\Úİ[^ÛXXÓÔÈÙ]\‚ŠŠ•šYÙÙ\™YNŠŠˆX[X[^Xİ][Ûˆ
+˜\ÚØÜš\ËÜÙ]\Û[^œÚ
+K‚ŠŠ•Ú]]Ù\ÎŠŠˆØ[YH\ÈÙ]\İÚ[™İÜËœÌX]\Ù\È˜\Ú[™]ÛŒØÈ™[‹Øš[‹Ü\‚ŠŠ“İ]]ÎŠŠˆHÛÛ™šYİ\™Y[š\›Û›Y[™XYHÈ[‹‚‚ˆÈÈÈØÜš\ËÜ[—ÛØØ[œX‚ŠŠ”\œÜÙNŠŠˆİ\H˜XÚÙ[™Ù\™\‹‚ŠŠ•šYÙÙ\™YNŠŠˆX[X[^Xİ][Ûˆ
+™[—ØÜš\×]Û‹™^HØÜš\×[—ÛØØ[œHËK\ÜHËK\™[ØYX
+K‚ŠŠ•Ú]]Ù\ÎŠŠ‚‹HYÈH›Ú™Xİ›ÛİÈŞ\Ëœ]‚‹H\œÙ\ÈKZÜİK\ÜK\™[ØYÓH\™İ[Y[Ë‚‹HØ[È]šXÛÜ›‹œ[Š˜˜XÚÙ[™›XZ[˜\‹‹‹ŠX‚ŠŠ’[œ]ÎŠŠˆÜ[Û˜[K\Ü
+Y˜][ÈÈÙ][™ÜË˜\ÜÜ
+KK\™[ØY›YË‚ŠŠ“İ]]ÎŠŠˆ[›š[™È˜XÚÙ[™Ù\™\‹‚ŠŠ‘\[™[˜ÚY\ÎŠŠˆ]šXÛÜ›˜˜XÚÙ[™›XZ[˜\‚‚ˆÈÈÈØÜš\ËÚ[š]X[^™WÙ]X˜\ÙKœX‚ŠŠ”\œÜÙNŠŠˆÜ™X]H[]X˜\ÙHX›\È[™ÙYYY˜][\ÜÙ][™ÜØ›İÜË‚ŠŠ•šYÙÙ\™YNŠŠˆÙ]\ØÜš\ËÜˆX[X[K‚ŠŠ•Ú]]Ù\ÎŠŠ‚ŒKˆØ[ÈÙ][™ÜË™[œİ\™WÙ\™XİÜšY\Ê
+XÈÜ™X]H]H\™XİÜšY\Ë‚Œ‹ˆØ[È[š]ÙŠ
+XÈ[ˆ˜\ÙK›Y]Y]K˜Ü™X]WØ[‚ŒËˆÙYYÈLY˜][\Ù][™ÜØ›İÜÈ
+[YKØØ[ˆ›Ùš[K˜]H[Z]Ë]ËŠHYˆ^HÛ‰İ[™XYH^\İ‚ŠŠ“İ]]ÎŠŠˆ]KÙ]X˜\ÙKÕ[š]š]K™˜Ú]ØÚ[XH[™ÙYY]K‚ŠŠ‘\[™[˜ÚY\ÎŠŠˆ[˜XÚÙ[™[Ù[È]\İ™H[\ÜX›K‚‚ˆÈÈÈØÜš\ËØÚXÚ×İÛÛËœX‚ŠŠ”\œÜÙNŠŠˆ™KY›YÚÚXÚÈ›Üˆ^\›˜[ÙXİ\š]HÛÛË‚ŠŠ•šYÙÙ\™YNŠŠˆX[X[^Xİ][Ûˆ™Y›Ü™Hİ\[™ÈH\XØ][Û‹‚ŠŠ•Ú]]Ù\ÎŠŠˆ[œİ[X]\ÈÛÛX[˜YÙ\˜Ø[ÈÚXÚ×Ø[İÛÛÊ
+X[™š[ÈH›Ü›X]YšXÚX›HÚİÚ[™ÈÛÛ˜[YK]˜Z[Xš[]Hİ]\Ë™\œÚ[ÛˆÜˆ\œ›Ü‹[™]›Ü›H›İ\Ë‚ŠŠ“İ]]ÎŠŠˆÛÛœÛÛHX›K‚ŠŠ‘\[™[˜ÚY\ÎŠŠˆšXÚXœ˜\K[^\›˜[ÛÛÈÜ[Û˜[K‚‚ˆÈÈÈØÜš\ËØÚXÚ×Ù‹œX‚ŠŠ”\œÜÙNŠŠˆ]ZXÚÈXYÙÚ[™È[œÜXİ[ÛˆÙˆH]™H]X˜\ÙK‚ŠŠ•šYÙÙ\™YNŠŠˆX[X[^Xİ][Ûˆ\š[™ÈXYÙÚ[™Ë‚ŠŠ•Ú]]Ù\ÎŠŠˆ[œÈ™YH˜]ÈÔS]Y\šY\È[™š[È™\İ[Îˆ\İH\ÜÙ\ÜÛY[Ë\İMHØØ[ˆ›ØœÈ
+Ú]\œ›ÜˆY\ÜØYÙ\ÊK\İLXİ]š]HÙÜË‚ŠŠ“İ]]ÎŠŠˆÛÛœÛÛH^‚‚ˆÈÈÈ[—İ\İË˜˜]‚ŠŠ”\œÜÙNŠŠˆÚ[™İÜÈÛÛ™[šY[˜ÙHÜ˜\\ˆ›ÜˆH\İİZ]K‚ŠŠ•šYÙÙ\™YNŠŠˆX[X[^Xİ][Ûˆ
+[—İ\İË˜˜]
+K‚ŠŠ•Ú]]Ù\ÎŠŠˆÙÙ‰_™˜[ˆ™[—ØÜš\×]Û‹™^H[H]\İ˜XÚÙ[™\İ×	J˜ŠŠ“›İNŠŠˆ[H]\İ\™İ[Y[È
+K™Ë‹]˜ZÈ\İÛ˜[YX
+HØ[ˆ™H\[™Y‚‚ˆÈÈÈØÜš\ËÙ]—ØÛÛ™šY×İ\İœX[™ØÜš\ËÙ]—Ü›Ø™Wİ\İœX‚•\ÙHš[\È^\İ[ˆHØÜš\È\™XİÜH]\™H]™[ÜY[[\œÈ\ÙY\š[™ÈHZ[\Ù\Ë›İ\ÙˆHØİ[Y[YÙ]\Üˆ\Ş[Y[›İËˆ^H\X\ˆÈ™H™]Z[™YØÜš\Èœ›ÛH]™[ÜY[]\˜][ÛœÈ˜]\ˆ[ˆXZ[Z[™Y][]Y\Ë‚‚‹KKB‚ˆÈÈˆXÚšXØ[\˜Ú]Xİ\™H[™ÛÛ\Û™[™[][ÛœÚ\Â‚ˆÈÈÈŒHYÚS]™[Ş\İ[H\˜Ú]Xİ\™B‚˜Y\›XZY™Ü˜\‚ˆ\Ù\–È•\Ù\ˆ
+œ›İÜÙ\ŠH—Bˆ‘VÈ‘œ›Û[™”™XXİ
+È\TØÜš\›ØØ[ÜİLMÌÈ—Bˆ‘VÈ˜XÚÙ[™‘˜\İTH
+È]šXÛÜ›—–ÎŒWN—Bˆ–È”ÔS]W•[š]š]K™ˆ—Bˆ”ÖÈ“ØØ[š[\Ş\İ[W™]KÙ]šY[˜ÙW™]KÜ™\Ü×™]KÛÙÜÈ—Bˆ•‘È“•‘TW›™›š\İ™Ûİˆ—BˆÑU–ÈÒTĞHÑU—˜Ú\ØK™Ûİˆ—BˆÛÛÖÈ‘^\›˜[ÛÛ×››X\ÈİX™š[™\—šÈØ][˜W˜\ÈXÛZH—B‚ˆ\Ù\ˆKOŸ’Ÿ‘Bˆ‘HKOŸ’Ø\KİŒH
+›ŞYY
+HŸ‘Bˆ‘HKOŸ•ÙX”ÛØÚÙ]ÜÎ‹Ëø )‹İÜÈŸ‘Bˆ‘HKOŸ”ÔS
+\Ş[˜ÊHŸ‚ˆ‘HKOŸ™š[HKÓÈŸ”Âˆ‘HKOŸ’È
+Ü[Û˜[
+HŸ•‘ˆ‘HKOŸ’È
+Ü[Û˜[
+HŸÑU‚ˆ‘HKOŸœİXœ›ØÙ\ÜÈŸÛÛÂ˜‚ˆÈÈÈŒˆœ›Û[™[™˜XÚÙ[™[\˜Xİ[Û‚‚˜Y\›XZYœÙ\]Y[˜ÙQXYÜ˜[Bˆ\XÚ\[H\È\Ù\‚ˆ\XÚ\[‘H\È™XXİœ›Û[™
+LMÌÊBˆ\XÚ\[‘H\Èš]H›ŞBˆ\XÚ\[‘H\È˜\İTH˜XÚÙ[™
+
+Bˆ\XÚ\[ˆ\ÈÔS]B‚ˆKO‘‘Nˆ˜]šYØ]HÈØ\ÜÙ\ÜÛY[ËÛ™]Âˆ‘KO•‘NˆÔÕØ\KİŒKØ\ÜÙ\ÜÛY[Âˆ‘KO‘NˆÔÕØ\KİŒKØ\ÜÙ\ÜÛY[Âˆ‘KO‘ˆS”ÑT•\ÜÙ\ÜÛY[
+ÈØÛÜWÙ[šY\Âˆ‹KO‘Nˆ\ÜÙ\ÜÛY[™XÛÜ™ˆ‘KKO•‘NˆŒH\ÜÙ\ÜÛY[™\ÜÛœÙH”ÓÓ‚ˆ‘KKO‘‘NˆŒH\ÜÙ\ÜÛY[™\ÜÛœÙH”ÓÓ‚ˆ‘KO•Nˆ™Y\™XİÈØ\ÜÙ\ÜÛY[ËÎšY‚ˆKO‘‘NˆÛXÚÈ”İ\ØØ[ˆ‚ˆ‘KO•‘NˆÔÕØ\KİŒKØ\ÜÙ\ÜÛY[ËÎšYÜØØ[œÂˆ‘KO‘NˆÔÕØ\KİŒKØ\ÜÙ\ÜÛY[ËÎšYÜØØ[œÂˆ‘KO‘ˆS”ÑT•ØØ[—Ú›Øˆ
+Ü˜Ú\İ˜]ÜŠBˆ‘KO‘Nˆ›Ø“X[˜YÙ\‹œİX›Z]
+Ü˜Ú\İ˜]Ü‹œ[Š
+JBˆ‘KKO‘‘NˆŒˆÈ›Ø—ÚYİ]\Îˆœ[›š[™ÈˆB‚ˆ‘KO‘NˆÔÈØ\KİŒKØ\ÜÙ\ÜÛY[ËÎšYİÜÂˆÛÜ]™\HˆÙXÛÛ™ÈÚ[H[›š[™Âˆ‘KO‘ˆÑSPÕØØ[—Ú›ØœËXİ]š]WÛÙÜÂˆ‘KKO‘‘Nˆ›ÙÜ™\ÜÔÛ˜\Úİ”ÓÓˆ\Úˆ‘KO•Nˆ\]H›ÙÜ™\ÜÈRBˆ[™‚ˆ‘KO‘NˆÜ˜Ú\İ˜]Üˆ[œÈ\Ù\Âˆ‘KO‘ˆS”ÑT•\ÜÙ]Ë[™Ú[Ëš[™[™ÜÂˆ‘KKO‘‘Nˆš[˜[Û˜\Úİ
+İ]\Îˆ˜ÛÛ\]YŠBˆ‘KO‘NˆÛÜÙHÙX”ÛØÚÙ]˜‚ˆÈÈÈŒÈ˜XÚÙ[™[\›˜[\˜Ú]Xİ\™B‚˜Y\›XZY™Ü˜\‚ˆ›İ]\ÖÈTH›İ]\×ŒLˆ›İ]\œÈ—BˆØÚ[X\ÖÈ”Y[XÈØÚ[X\×œ™\]Y\İÜ™\ÜÛœÙH˜[Y][Ûˆ—Bˆ™\ÜÖÈ”™\ÜÚ]ÜšY\×\ÜÙ\ÜÛY[™\×‘š[™[™Ô™\È—Bˆ[Ù[ÖÈ“Ô“H[Ù[×ŒLˆÔS[Ú[^HX›\È—Bˆ–È”ÔS]H—B‚ˆ›İ]\ÈKOŸ˜[Y]HÚ]ŸØÚ[X\Âˆ›İ]\ÈKOŸœ]Y\HšXHŸ™\ÜÂˆ™\ÜÈKOŸ\ÙHŸ[Ù[Âˆ[Ù[ÈKOŸœ\œÚ\İY[ˆŸ‚‚ˆ›İ]\ÈKOŸœİ\ØØ[ˆŸ“VÈ’›Ø“X[˜YÙ\—˜\Ş[˜Ú[È\ÚÜÈ—Bˆ“HKOŸœ[œÈŸÜ˜ÚÈ\ÜÙ\ÜÛY[Ü˜Ú\İ˜]Ü—\Ù\È—B‚ˆÜ˜ÚKOŸ”\ÙHHŸ–È•\™Ù]˜[Y]Üˆ—BˆÜ˜ÚKOŸ”\ÙHHŸÓVÈ”ØÛÜSX[˜YÙ\ˆ—BˆÜ˜ÚKOŸ”\ÙHˆŸÑÈ”İX™ÛXZ[‘\ØÛİ™\W¸¡¤ˆİX™š[™\Y\\ˆ—BˆÜ˜ÚKOŸ”\ÙH‹ÈŸÈ“]™RÜİ]Xİ[Û—¸¡¤ˆY\\ˆ—BˆÜ˜ÚKOŸ”\ÙHÈŸÈ•XÚ›ÛÙŞQ]Xİ[Ûˆ—BˆÜ˜ÚKOŸ”\ÙHŸSVÈ‘[™Ú[X\\—¸¡¤ˆØ][˜PY\\ˆ—BˆÜ˜ÚKOŸ”\ÙHHŸÒÈ”ÙXİ\š]RXY\œÈ—BˆÜ˜ÚKOŸ”\ÙHHŸĞVÈÛÛÚÚYP\ÜÙ\ÜÛY[ÓÔ”Ğ\ÜÙ\ÜÛY[”™Y\™Xİ\ÜÙ\ÜÛY[’[™›Ñ\ØÛÜİ\™H—B‚ˆÜ˜ÚKOŸœ\œÚ\İšXHŸ“–È”™\İ[›Ü›X[^™\ˆ—BˆÜ˜ÚKOŸœ\œÚ\İšXHŸ“–È‘š[™[™Ó›Ü›X[^™\—•TS““ˆÛÙ\È—BˆÜ˜ÚKOŸ›ÙÈšXHŸU•È‘]™[X[˜YÙ\—Xİ]š]SÙÈ›İÜÈ—B‚ˆ›İ]\ÈKOŸ™Ù[™\˜]HŸ‘ÖÈ”™\ÜÙ[™\˜]Üˆ—Bˆ‘ÈKOŸ˜Z[]HŸ‘È”™\Ü]H—Bˆ‘KOŸœ]Y\HŸ™\ÜÂˆ‘ÈKOŸ™Ù[™\˜]HˆŸÖÈ”‘Ù[™\˜]Ü—”™\ÜXˆ—B˜‚ˆÈÈÈ]H›İÈXYÜ˜[B‚˜Y\›XZY™›İØÚ\ˆÕÈ•\™Ù]T“—Bˆ–È•\™Ù]˜[Y]Ü—‘”È™\ÛÛ][Ûˆ
+ÈØÚ[YHÚXÚÈ—BˆÓVÈ”ØÛÜSX[˜YÙ\—œØÛÜHÛ˜\Úİ—BˆÑÈ”İX™š[™\—œİX™ÛXZ[ˆØ[™Y]\È—BˆÈš›Ø™W“]™RÜİ™\İ[—BˆÈ•XÚ›ÛÙŞH]Xİ[Û—šXY\‹Ø›ÙHš[™Ù\œš[[™È—BˆĞUÈ’Ø][˜H
+È›Ø›İË
+ÈÚ][X\‘\ØÛİ™\™Y[™Ú[È—BˆÒÒÖÈÛÛ™šYÈÚXÚÜ×œÙXİ\š]HXY\œËÛÛÚÚY\ËÓÔ”Ë™Y\™XİÈ—Bˆ•‘È“•‘THÈØXÚWÕ‘H™XÛÜ™È—BˆTÔÑUÖÈ˜\ÜÙ]ÈX›H—BˆTÖÈ™[™Ú[ÈX›H—BˆPÒÖÈXÚ›ÛÙÚY\ÈX›H—Bˆ’S‘S‘ÔÖÈ™š[™[™ÜÈX›W•TS““ˆ—BˆÓÕ‘TQÑVÈ˜Ûİ™\˜YÙWÙ[šY\ÈX›H—Bˆ‘TÔ•ÖÈ”ˆ™\Ü™]KÜ™\ÜËÈ—B‚ˆÕKOˆ‚ˆˆKOŸ˜[YŸÓBˆÓHKOŸš[‹\ØÛÜHÚXÚÈŸÑˆÑKOŸœ\œÚ\İÜİX™ÛXZ[—ØØ[™Y]HŸTÔÑUÂˆÓHKOŸœ›Ø™HŸˆKOŸœ\œÚ\İÛ]™WÚÜİŸTÔÑUÂˆKOŸšXY\œËØ›ÙHŸˆKOŸœ\œÚ\İİXÚ›ÛÙŞHŸPÒÂˆÓHKOŸ˜Ü˜]ÛŸĞUˆĞUKOŸœ\œÚ\İÙ[™Ú[ŸTÂˆKOŸšXY\œÈŸÒÒÂˆÒÒÈKOŸœ\œÚ\İÙš[™[™Ü×Ø˜]ÚŸ’S‘S‘ÔÂˆPÒÈKOŸ›˜[YH
+È™\œÚ[ÛˆŸ•‘ˆ•‘KOŸÕ‘HX]Ú\ÈŸ’S‘S‘ÔÂˆ’S‘S‘ÔÈKOˆ‘TÔ•ÂˆPÒÈKOˆ‘TÔ•ÂˆTÔÑUÈKOˆ‘TÔ•ÂˆTÈKOˆ‘TÔ•ÂˆÓÕ‘TQÑHKOˆ‘TÔ•Â˜‚ˆÈÈÈH\XØ][Ûˆİ\\[™^Xİ][Ûˆ›İÂ‚˜Y\›XZY™›İØÚ\ˆÕT•È]šXÛÜ›ˆİ\È˜XÚÙ[™ÛXZ[‹œN˜\—BˆT”ÖÈœÙ][™ÜË™[œİ\™WÙ\™XİÜšY\Ê
+W˜Ü™X]H]H\™XİÜšY\È—BˆÑÖÈ˜ÛÛ™šYİ\™WÛÙÙÚ[™Ê
+Wœ›İ][™Èš[H
+ÈÛÛœÛÛH—BˆS’U–Èš[š]ÙŠ
+W˜\ÙK›Y]Y]K˜Ü™X]WØ[—Bˆ‘PÓÕ‘T–Èœ™XÛİ™\—Üİ[WÚ›ØœÊ
+W›X\šÈ•S“’S‘È8¡¤ˆRSQ—Bˆ‘PQVÈ‘˜\İTH\™XYW›\İ[š[™ÈÛˆÎŒWN—B‚ˆ”QÈ›œH[ˆ]—•š]H]ˆÙ\™\ˆÛˆLMÌÈ—Bˆ“ÖVÈ•š]H›ŞY\ÈØ\H8¡¤ˆ—Bˆ”“ÕÔÑT–È•\Ù\ˆÜ[œÈœ›İÜÙ\—š‹ËÌLËŒŒŒNLMÌÈ—B‚ˆÕT•KOˆT”ÈKOˆÑÈKOˆS’UˆKOˆ‘PÓÕ‘TˆKOˆ‘PQBˆ”QKOˆ“ÖBˆ“ÖHKOˆ‘PQBˆ”“ÕÔÑTˆKOˆ“ÖB‚ˆÒUÕÓ–È”ÒQÒS•Èİ›
+ĞÈ—BˆĞSÑSÈš›K˜Ø[˜Ù[Ø[
+
+W˜Ø[˜Ù[\Ş[˜Ú[È\ÚÜÈ—BˆÓ‘VÈ]šXÛÜ›ˆİÜÈ—BˆÒUÕÓˆKOˆĞSÑSKOˆÓ‘B˜‚ˆÈÈÈˆØÜš\[™]]ÛX][Ûˆ^Xİ][Ûˆ›İÂ‚˜Y\›XZY™›İØÚ\‚ˆÓÓ‘VÈÛÛ™H™\ÜÚ]ÜW˜ÙXÚİ]š]H—BˆÑUTÈ”[ˆÙ]\ØÜš\œÙ]\İÚ[™İÜËœÌHÔ—œÙ]\Û[^œÚ—Bˆ‘S•–È”]Ûˆ™[ˆÜ™X]Y‹™[‹È—BˆTÖÈœ\[œİ[\ˆ™\]Z\™[Y[Ë›œH[œİ[[ˆœ›Û[™È—BˆS’U–Èš[š]X[^™WÙ]X˜\ÙKœW˜Ü™X]\È[š]š]K™—œÙYYÈ\ÜÙ][™ÜÈ—BˆÕS•–È‹™[ˆš[HÜ™X]Y™œ›ÛH™[‹™^[\H—B‚ˆÓÓ‘HKOˆÑUTKOˆ‘S•ˆKOˆTÈKOˆS’UˆKOˆÕS•‚‚ˆ•S—Ğ‘VÈœ[—ÛØØ[œHK\ÜK\™[ØY—Bˆ•S—Ñ‘VÈ˜Ùœ›Û[™	‰ˆœH[ˆ]ˆ—B‚ˆÕS•ˆKOˆ•S—Ğ‘BˆÕS•ˆKOˆ•S—Ñ‘B‚ˆÒPÒ×ÕÈ˜ÚXÚ×İÛÛËœW™\šYH^\›˜[ÛÛÈ—BˆÒPÒ×Ñ–È˜ÚXÚ×Ù‹œWš[œÜXİ]X˜\ÙHÛÛ[È—B‚ˆ•S—Ğ‘HKOˆÒPÒ×Õˆ•S—Ğ‘HKOˆÒPÒ×Ñ‚˜‚‹KKB‚ˆÈÈKˆ[™]ËQ[™^Xİ][ÛˆØ[İ›İYÚ‚ˆÈÈÈİ\Nˆ[š]X[Ù]\[™™\™\]Z\Ú]\Â‚ŠŠ”™\™\]Z\Ú]\ÎŠŠ‚‹H]ÛˆËŒLˆÜˆ]\‚‹H›ÙKšœÈNÜˆ]\‚‹HœB‚ŠŠ“Ü[Û˜[^\›˜[ÛÛÊŠˆ
+\XØ][Ûˆ[œÈÚ]İ][K]\Ù\ÈÚ[™HÚÚ\YİØ\›™Y
+N‚‹HİX™š[™\ˆ
+İX™ÛXZ[ˆ\ØÛİ™\JB‹H›Ú™Xİ\ØÛİ™\KÚ
+›Øš[™ÊB‹HØ][˜H
+ÙXˆÜ˜]Û[™ÊB‹H›X\
+™]ÛÜšÈ\ØÛİ™\JB‹HÕĞTÔT
+›İİ\œ™[HÚ\™Y8 %›ÈY\\ŠB‹HXÛZH
+›İİ\œ™[HÚ\™Y8 %›ÈY\\ŠB‚ˆÈÈÈİ\ˆ\[™[˜ŞH[œİ[][Û‚‚˜İÙ\œÚ[ˆÈÚ[™İÜÂ‹—ØÜš\×Ù]\İÚ[™İÜËœÌB˜‚˜˜\ÚˆÈ[^ÛXXÓÔÂ˜˜\ÚØÜš\ËÜÙ]\Û[^œÚ˜‚•\ÈÜ™X]\È™[‹Ø[œİ[È]ÛˆXÚØYÙ\Èœ›ÛH™\]Z\™[Y[Ë[œİ[È›ÙKšœÈXÚØYÙ\È[ˆœ›Û[™Û›ÙWÛ[Ù[\ËØÜ™X]\È[š]š]K™˜ÙYYÈY˜][Ù][™ÜË[™ÛÜY\È™[‹™^[\XÈ™[˜‚‚ŠŠ‘Y]™[˜
+ŠˆÈÙ]]Z[š[][N‚˜[šBTÔÔ•N”ÑPÔ‘UÒÑVOOÛ™Ë\˜[™ÛK\İš[™Ï‚˜‚ˆÈÈÈİ\ÎˆÛÛ™šYİ\˜][ÛˆØY[™Â‚“Ûˆ˜XÚÙ[™İ\˜XÚÙ[™ØÛÛ™šYËœX	ÜÈÙ][™ÜØÛ\ÜÈ
+[š\š][™Èœ›ÛHY[X×ÜÙ][™ÜË˜\ÙTÙ][™ÜØ
+H™XYÈXÚİ]š]KË™[˜ˆHÙ][™ÜØÚ[™Û]Ûˆ\È[\ÜY›İYÚİ]H\XØ][ÛˆšXHœ›ÛH˜XÚÙ[™˜ÛÛ™šYÈ[\ÜÙ][™ÜØ‚‚ˆÈÈÈİ\ˆ\XØ][Ûˆ[š]X[^˜][Ûˆ8 %˜XÚÙ[™İ\\‚˜İÙ\œÚ[‹—™[—ØÜš\×]Û‹™^HØÜš\×[—ÛØØ[œHK\ÜK\™[ØY˜‚ŠŠ‘^Xİ][Ûˆ˜XÙNŠŠ‚ŒKˆ[—ÛØØ[œX8¡¤ˆ]šXÛÜ›‹œ[Š˜˜XÚÙ[™›XZ[˜\‹ÜİHŒH‹ÜN™[ØYUYJXŒ‹ˆ]šXÛÜ›ˆ[\ÜÈ˜XÚÙ[™ÛXZ[‹œX[™Ø[ÈÜ™X]WØ\
+
+X‚ŒËˆÜ™X]WØ\
+
+X™YÚ\İ\œÈÓÔ”Ë˜]H[Z][™Ë[™[Lˆ›İ]\œË‚ˆ]šXÛÜ›ˆšYÙÙ\œÈHY™\Ü[˜\Ş[˜ÈÛÛ^X[˜YÙ\‰ÜÈİ\\›ØÚË‚KˆÙ][™ÜË™[œİ\™WÙ\™XİÜšY\Ê
+XÜ™X]\È[HZ\ÜÚ[™È]KØİX™\™XİÜšY\Ë‚‹ˆÛÛ™šYİ\™WÛÙÙÚ[™Ê
+XÙ]È\ÛÛœÛÛH
+È›İ][™Èš[H[™\œË‚Ëˆ[š]ÙŠ
+X[œÈ˜\ÙK›Y]Y]K˜Ü™X]WØ[8 %Ü™X]\È[ÔS]HX›\ÈYˆXœÙ[‚ˆ™XÛİ™\—Üİ[WÚ›ØœÊ
+X]Y\šY\È›Üˆ•S“’S‘È\ÜÙ\ÜÛY[ËÚ›ØœÈ[™X\šÜÈ[HRSQ‚KˆTH\È›İÈ]™H]‹ËÖÎŒWNØ\KİŒX‚‚ˆÈÈÈİ\Nˆœ›Û[™İ\\‚˜İÙ\œÚ[˜ÙXÚİ]š]Wœ›Û[™›œH[ˆ]‚˜‚ŠŠ‘^Xİ][Ûˆ˜XÙNŠŠ‚ŒKˆš]Xİ\ÈH]™[ÜY[Ù\™\ˆÛˆ‹ËÌLËŒŒŒNLMÌØ‚Œ‹ˆš]H™XYÈš]K˜ÛÛ™šYËØˆÛÛ™šYİ\™\È›ŞH
+Ø\X8¡¤ˆ‹ËÖÎŒWN
+K‚ŒËˆ\TØÜš\ÛÛ\[][Ûˆ™YÚ[œÈ
+Tˆ›Üˆ]™[ÜY[
+K‚ˆ[™^š[ØYÈÜ˜ËÛXZ[‹ŞšXHHTÈ[Ù[H[HÚ[‚Kˆ™XXİ™[™\œÈ\Ï˜ÚXÚ[İ[Èœ›İÜÙ\”›İ]\˜[™›İ]\Ï˜‚‚ˆÈÈÈİ\ˆ\Ù\ˆÜ™X]\È[ˆ\ÜÙ\ÜÛY[‚ŒKˆ\Ù\ˆ˜]šYØ]\ÈÈ‹ËÌLËŒŒŒNLMÌØ8¡¤ˆ\Ú›Ø\™‚Œ‹ˆ\Ú›Ø\™Ø[ÈÑUØ\KİŒKØ\ÜÙ\ÜÛY[ËÜİ]Ø[™ÑUØ\KİŒKÙš[™[™ÜËÜÙ]™\š]K\İ]Ø8 %›İ›ŞYYÈH˜XÚÙ[™‚ŒËˆ\Ù\ˆÛXÚÜÈ“™]È\ÜÙ\ÜÛY[ˆ8¡¤ˆ\ÜÙ\ÜÛY[ËŞ™[™\œÈ™]Ğ\ÜÙ\ÜÛY[Ş‚ˆ\Ù\ˆš[È›Ü›HšY[Îˆ˜[YKÜ™Ø[š^˜][Û‹Î‹ËÙ^[\K˜ÛÛXİYÚ[™Ë\ÜÚ]™HØØ[ˆ›Ùš[KÚXÚÜÈ]]Üš^˜][ÛˆÚXÚØ›Ş‚Kˆ™]Ğ\ÜÙ\ÜÛY[ŞØ[È\ÜÙ\ÜÛY[Ù\šXÙK˜Ü™X]J^[ØY
+X8¡¤ˆÔÕØ\KİŒKØ\ÜÙ\ÜÛY[Ø‚‹ˆ˜XÚÙ[™\ÜÙ\ÜÛY[ËœN˜Ü™X]WØ\ÜÙ\ÜÛY[
+
+X‚ˆH˜[Y]\È\ÜÙ\ÜÛY[Ü™X]XØÚ[XHšXHY[XË‚ˆHÙ[™\˜]\È\ÜÙ\ÜÛY[ØÛÙHH•TLŒKPPÑQˆ˜‚ˆHØ[È\ÜÙ\ÜÛY[™\ÜÚ]ÜK˜Ü™X]J]JX8¡¤ˆS”ÑT•S•È\ÜÙ\ÜÛY[Ø‚ˆHÜ™X]\ÈØÛÜQ[X›İÜÈœ›ÛH^[ØYœØÛÜWÙ[šY\Ø
+Üˆ]]ËXYÈH\™Ù]ÛXZ[ˆYˆ›È[šY\ÈÙ\™HÚ]™[ŠK‚ˆH™KY™]Ú\ÈH[™XÛÜ™Ú]Ù[Xİ[›ØY›Üˆ™[]YØÛÜH[šY\Ë‚ˆH™]\›œÈ\ÜÙ\ÜÛY[™\ÜÛœÙX”ÓÓˆ
+ŒJK‚Ëˆœ›Û[™™Y\™XİÈÈØ\ÜÙ\ÜÛY[ËŞÚYX‚‚ˆÈÈÈİ\Îˆ\Ù\ˆİ\ÈHØØ[‚‚ŒKˆ\ÜÙ\ÜÛY[]Z[ËŞ™[™\œÈH]Z[YÙKˆYˆİ]\È\È[™[™ØÚİÜÈ”İ\ØØ[ˆˆ]Û‹‚Œ‹ˆ\Ù\ˆÛÛ™š\›\È]]Üš^˜][Ûˆ\ÈÚXÚÙYÛXÚÜÈ”İ\ØØ[ˆ‹‚ŒËˆ\ÜÙ\ÜÛY[Ù\šXÙKœİ\ØØ[ŠY
+X8¡¤ˆÔÕØ\KİŒKØ\ÜÙ\ÜÛY[ËŞÚYKÜØØ[œØ‚ˆ˜XÚÙ[™ØØ[œËœNœİ\ÜØØ[Š
+X‚ˆHØYÈ\ÜÙ\ÜÛY[ÚXÚÜÈ]]Üš^˜][Û—ØÛÛ™š\›YYOHYX‚ˆHÜ™X]\ÈHØØ[’›Ø˜›İÈ
+[Ù[H›Ü˜Ú\İ˜]Üˆ˜İ]\ÈS‘S‘Ø
+K‚ˆHÜ™X]\È[ˆXİ]š]SÙØ›İÈ
+ØØ[—Ü]Y]YY
+K‚ˆH\]\È\ÜÙ\ÜÛY[İ]\ÈÈ•S“’S‘Ø™Y›Ü™HİX›Z][™È
+]›ÚYÈ˜XÙHÛÛ™][ÛŠK‚ˆH[œİ[X]\È\ÜÙ\ÜÛY[Ü˜Ú\İ˜]ÜŠ\ÜÙ\ÜÛY[ÚY\Ş[˜ÔÙ\ÜÚ[Û“ØØ[›Ø—ÚY
+X‚ˆHØ[È›KœİX›Z]
+›Ø—ÚYÜ˜Ú\İ˜]Ü‹œ[Š
+JX‚ˆH™]\›œÈŒˆÈY\ÜØYÙNˆ”ØØ[ˆİ\Y‹›Ø—ÚYX‚Kˆœ›Û[™Ü[œÈH›ÙÜ™\ÜÈÙX”ÛØÚÙ]›İYÚHš]H›ŞK‚‚ˆÈÈÈİ\ˆÜ˜Ú\İ˜]Üˆ^Xİ]\È\Ù\Â‚•HÜ˜Ú\İ˜]Ü‹œ[Š
+XÛÜ›İ][™H[œÈ\È[ˆ\Ş[˜Ú[È˜XÚÙÜ›İ[™\ÚÎ‚‚ŠŠ”\ÙHH
+ØÛÜH˜[Y][ÛŠNŠŠ‚‹H\™Ù]˜[Y]Ü‹˜[Y]JšÎ‹ËÙ^[\K˜ÛÛHŠX™\ÛÛ™\È”ËÚXÚÜÈØÚ[YK›ØÚÜÈY]Y]HTË‚‹HØÛÜSX[˜YÙ\‹˜[Y]Wİ\›
+šÎ‹ËÙ^[\K˜ÛÛHŠXÚXÚÜÈYØZ[œİØÛÜH[šY\Ë‚‹HØ]™\ÈÛ˜\ÚİÙˆØÛÜH[šY\ÈÈ\ÜÙ\ÜÛY[œØÛÜWÜÛ˜\Úİ‚‹HÜ™X]\È[™X\šÜÈØØ[’›Ø˜›ÜˆœØÛÜWİ˜[Y][Ûˆˆ\ÈÓÓTUQ‚‹HÛÛ[Z]ÈÈ‹‚‚ŠŠ”\ÙHˆ
+™XÛÛ›˜Z\ÜØ[˜ÙJNŠŠ‚‹HØ[È\ØÛİ™\—ÜİX™ÛXZ[œÊšÎ‹ËÙ^[\K˜ÛÛH‹ØÛÜWÛX[˜YÙ\ŠX‚ˆHYˆİX™š[™\ˆ[œİ[Yˆ[œÈİX™š[™\ˆY^[\K˜ÛÛHZœÛÛˆ\Ú[[‚ˆH›ÜˆXXÚ™\İ[ˆÚXÚÜÈØÛÜWÛX[˜YÙ\‹š\×Ú[—ÜØÛÜJ
+X‚ˆHØ[È™\İ[Û›Ü›X[^™\‹œ\œÚ\İÜİX™ÛXZ[—ØØ[™Y]J‹\ÜÙ\ÜÛY[ÚYØ[™Y]JX8¡¤ˆS”ÑT•S•È\ÜÙ]Ø‚‹HØ[È›Ø™WÚÜİ
+šÎ‹ËÙ^[\K˜ÛÛHŠXšXHY\\˜‚ˆHYˆÓH[œİ[Yˆ[œÈ]HÎ‹ËÙ^[\K˜ÛÛHZœÛÛˆ\Ú[[]]H]XÚY]Xİ8 )˜‚ˆH˜[È˜XÚÈÈ]ÛˆXœ˜\K‚ˆH™]\›œÈ]™RÜİ™\İ[
+™XXÚX›OUYKİ]\×ØÛÙOLŒ]Ox )‹ÙXœÙ\™\x )ŠX‚ˆHØ[È\œÚ\İÛ]™WÚÜİ
+
+X8¡¤ˆS”ÑT•S•È\ÜÙ]Ø‚‹HÛÛ[Z]Ë‚‚ŠŠ”\ÙHÈ
+XÚ›ÛÙŞH]Xİ[ÛŠNŠŠ‚‹HØ[È›Ø™WÚÜİ
+
+XYØZ[ˆÈÙ]™\ÜÛœÙHXY\œË‚‹HØ[È]XİÙœ›ÛWÚXY\œÊXY\œÊX[™]XİÙœ›ÛWÚÛİ]]
+\ÜÙ]
+X‚‹H›ÜˆXXÚXÚ›ÛÙŞQ]Xİ[Û˜ˆØ[È\œÚ\İİXÚ›ÛÙŞJ
+X8¡¤ˆS”ÑT•S•ÈXÚ›ÛÙÚY\Ø‚‹HÛÛ[Z]Ë‚‚ŠŠ”\ÙH
+[™Ú[X\[™ÊNŠŠ‚‹HØ[ÈX\Ù[™Ú[Ê\™Ù]ØÛÜWÛX[˜YÙ\‹\LËX^İ\›ÏML
+X‚ˆHÙ™]ÚÜ›Ø›İÊ
+X8¡¤ˆÑUÎ‹ËÙ^[\K˜ÛÛKÜ›Ø›İË‚ˆHÙ™]ÚÜÚ][X\
+
+X8¡¤ˆÑUÎ‹ËÙ^[\K˜ÛÛKÜÚ][X\[‚ˆHÜ[—ÚØ][˜J
+X8 %YˆØ][˜H[œİ[Yˆ[œÈØ][˜H]HÎ‹ËÙ^[\K˜ÛÛHYÈZœÛÛˆ8 )˜‚‹H›ÜˆXXÚ\ØÛİ™\™Y[™Ú[ˆØ[È\œÚ\İÙ[™Ú[
+
+X8¡¤ˆS”ÑT•S•È[™Ú[Ø‚‹HÛÛ[Z]Ë‚‚ŠŠ”\ÙHH
+ÛÛ™šYİ\˜][Ûˆ\ÜÙ\ÜÛY[
+NŠŠ‚‹HØ[È›Ø™WÚÜİ
+
+X[™™]Ú\ÈH™\ÜÛœÙH›ÙHÚ]\Ş[˜ĞÛY[™Ù]
+\™Ù]
+X‚‹H[œÈ[š]™HÚXÚÈ[˜İ[ÛœÈÛˆXY\œÈ[™›ÙN‚ˆHÚXÚ×ÜÙXİ\š]WÚXY\œÊXY\œË\™Ù]\×ÚÊX8¡¤ˆ\ÈLÈXY\‘š[™[™ØØš™XİË‚ˆHÚXÚ×ØÛÛÚÚY\ÊXY\œË\™Ù]\×ÚÊX‚ˆH]ØZ]ÚXÚ×ØÛÜœÊ\™Ù]
+X8 %Ù[™ÈÜ˜YYÜšYÚ[ˆ›Ø™\Ë‚ˆH]ØZ]ÚXÚ×Ü™Y\™XİÊ\™Ù]
+X‚ˆH]ØZ]ÚXÚ×Ú[™›Ü›X][Û—Ù\ØÛÜİ\™J\™Ù]XY\œË›ÙJX‚‹H›ÜˆXXÚ™\İ[ˆÜ˜\È[ˆ›Ü›X[^™Yš[™[™Ø[™Ø[Èš[™[™×Û›Ü›X[^™\‹œ\œÚ\İÙš[™[™Ê
+X‚ˆH\ÜÚYÛœÈš[™[™×ØÛÙHH•TLH˜TLˆ˜]Ë‚ˆHÙ]È˜[Y][Û—Üİ]\ÈHœİ[X[˜‚ˆHY\XØ]\ÈH
+]KY™™XİYÙ[™Ú[
+X‚‹HÛÛ[Z]Ë‚‚ŠŠ”\ÙHˆ
+[™\˜Xš[]H\ÜÙ\ÜÛY[
+NŠŠˆ˜Z\Ù\È\ÙTÚÚ\YˆX\šÙYÒÒTQ^Xİ][ÛˆÛÛ[Y\Ë‚‚ŠŠ”\ÙHÈ
+™\İ[›Ü›X[^˜][ÛŠNŠŠˆÛİ[È\ÜÙ]Ë[™Ú[ËXÚ›ÛÙÚY\Èœ›ÛH‹ˆÙÜÈİ[[X\K‚‚ŠŠ”\ÙH
+˜[Y][Ûˆ™]šY]ÊNŠŠˆÙÜÈ™š[™[™ÜÈ™XYH›ÜˆX[X[™]šY]Ëˆ‚‚ŠŠ\ÜÙ\ÜÛY[ÛÛ\][ÛŠŠˆ\]\È\ÜÙ\ÜÛY[œİ]\ÈH˜ÛÛ\]Y˜ÛÛ\]YØ]H›İÊ
+X‚‚ˆÈÈÈİ\NˆÙX”ÛØÚÙ]›ÙÜ™\ÜÈ[]™\B‚•Ú[H\Ù\È[‹H˜XÚÙ[™	ÜÈ›ÙÜ™\ÜËœNœ›ÙÜ™\Ü×İÙXœÛØÚÙ]
+
+X\Ú\ÈH›ÙÜ™\ÜÔÛ˜\Úİ”ÓÓˆ]™\HˆÙXÛÛ™Î‚‹H\ÜÙ\ÜÛY[İ]\È[™Y]Y]K‚‹H\ÙHX™[È\œ˜^K‚‹H\‹Z›Øˆİ]\Ë\˜][Û‹\œ›Ü‹‚‹H\İŒXİ]š]HÙÈ[šY\Ë‚‹H\×Û]™X›ÛÛX[ˆœ›ÛH›Kš\×Ü[›š[™ÊÜ˜Ú\İ˜]Ü—Ú›Ø—ÚY
+X‚‚•Ú[ˆH\ÜÙ\ÜÛY[™XXÚ\ÈH\›Z[˜[İ]\È
+ÛÛ\]Y˜Z[YØ[˜Ù[Y
+KHÙX”ÛØÚÙ][™\ˆÛÜÙ\ÈHÛÛ›™Xİ[Û‹‚‚ˆÈÈÈİ\Lˆ\Ù\ˆ™]šY]ÜÈš[™[™ÜÂ‚ŒKˆ\Ù\ˆ˜]šYØ]\ÈÈÙš[™[™ÜÏØ\ÜÙ\ÜÛY[ÚY^ÚYX‚Œ‹ˆš[™[™ÔÙ\šXÙK›\İ
+È\ÜÙ\ÜÛY[ÚYJX8¡¤ˆÑUØ\KİŒKÙš[™[™ÜÏØ\ÜÙ\ÜÛY[ÚY^ÚYX‚ŒËˆ˜XÚÙ[™š[™[™ÜËœN›\İÙš[™[™ÜÊ
+X]Y\šY\Èš[™[™Ô™\ÜÚ]ÜK™Ù]Ø[
+
+X‚ˆ\Ù\ˆÛXÚÜÈHš[™[™È8¡¤ˆš[™[™Ñ]Z[Ş‚Kˆ\Ù\ˆ˜[Y]\ÎˆÔÕØ\KİŒKÙš[™[™ÜËŞÚYKİ˜[Y]Oİ˜[Y][Û—Üİ]\ÏXÛÛ™š\›YY	œ™]šY]Ù\P[XÙX‚‹ˆ˜XÚÙ[™\]\Èš[™[™Ë˜[Y][Û—Üİ]\Øš[™[™Ë˜[Y]YØ]š[™[™Ëœ™]šY]Ù\˜‚‚ˆÈÈÈİ\LNˆˆ™\ÜÙ[™\˜][Û‚‚ŒKˆ\Ù\ˆ˜]šYØ]\ÈÈÜ™\ÜØ‚Œ‹ˆ\Ù\ˆš[ÈHÙ[™\˜]H›Ü›Nˆ™\Ü\H[İXÚšXØ[™\\™YKÛ\ÜÚYšXØ][Û‹‚ŒËˆÔÕØ\KİŒKØ\ÜÙ\ÜÛY[ËŞÚYKÜ™\ÜØÚ]È™\Üİ\K™\\™YØKÛ\ÜÚYšXØ][ÛˆX‚ˆ˜XÚÙ[™™\ÜËœN˜Ü™X]WÜ™\Ü
+
+X8¡¤ˆØ[ÈÙ[™\˜]WÜ™\Ü
+‹\ÜÙ\ÜÛY[ÚY‹‹ŠX‚Kˆ™\ÜÙÙ[™\˜]Ü‹œX‚ˆHÜ™X]\È™\Üˆ›İÈ
+İ]\ÈÑS‘TUS‘Ø
+K‚ˆHØ[ÈZ[Ü™\ÜÙ]J
+X8 %]Y\šY\È\ÜÙ\ÜÛY[Ëš[™[™ÜËXÚ›ÛÙÚY\Ë\ÜÙ]Ë[™Ú[ËÛİ™\˜YÙK‚ˆHØ[ÈÙ[™\˜]WÜŠ™\ÜÙ]Kİ]]Ü]
+X8 %™\ÜXˆZ[ÈM‹‚ˆHØ[È˜[Y]WÜ™\Ü
+
+X8 %ÚXÚÜÈˆÚ^™Hˆ[™İXİ\™K‚ˆHÛÛ\]\ÈÒKLM‹Ù]È™\Üœİ]\ÈH˜ÛÛ\]Y˜™\Ü™š[WÜ]‚‹ˆ\Ù\ˆİÛ›ØYÎˆÑUØ\KİŒKÜ™\ÜËŞÚYKÙİÛ›ØY8¡¤ˆİ™X[Z[™Ô™\ÜÛœÙXÙˆHˆš[K‚‚ˆÈÈÈİ\Lˆ\XØ][ÛˆÚ]İÛ‚‚ŒKˆ\Ù\ˆ™\ÜÙ\Èİ›
+ĞÈ[ˆH\›Z[˜[[›š[™È[—ÛØØ[œX‚Œ‹ˆ]šXÛÜ›ˆ™XÙZ]™\ÈÒQÒS•šYÙÙ\œÈHY™\Ü[˜Ú]İÛˆ›ØÚË‚ŒËˆ›K˜Ø[˜Ù[Ø[
+
+XØ[È\ÚË˜Ø[˜Ù[
+
+XÛˆ]™\H[›š[™È\Ş[˜Ú[È\ÚË‚ˆ[H[›š[™ÈÜ˜Ú\İ˜]ÜˆØ]Ú\È\Ş[˜Ú[ËØ[˜Ù[Y\œ›Ü˜X\šÜÈ]Èİ\œ™[\ÙKØ\ÜÙ\ÜÛY[\ÈĞSÑSQ[™ÛÛ[Z]Ë‚Kˆ]šXÛÜ›ˆÛÜÙ\È[ÛÛ›™Xİ[ÛœÈ[™^]Ë‚‚‹KKB‚ˆÈÈLˆ\[™[˜ÚY\È[™XÚ›ÛÙŞHİXÚÂ‚ˆÈÈÈ]Ûˆ˜XÚÙ[™‚ŸXÚØYÙH™\œÚ[Ûˆ\œÜÙHŸKKKKKKKK_KKKKKKKK_KKKKKKKK_Ÿ˜\İ\XŒLLKŒ‘TÕTHœ˜[Y]ÛÜšÎÈ\Ş[˜È™\]Y\İ[™[™ÎÈÜ[THÙ[™\˜][ÛˆŸ]šXÛÜ›–Üİ[™\™XŒKŒTÑÒHÙ\™\È[œÈ˜\İTNÈÜİ[™\™XYÈØ]Úš[\È›ÜˆK\™[ØYŸ]Û‹[][\\ŒH™\]Z\™YH˜\İTH›Üˆ›Ü›H]H[™š[H\ØYÈŸÙXœÛØÚÙ]ØL‹ŒÙX”ÛØÚÙ]İ\Ü›ÜˆH›ÙÜ™\ÜÈ\Ú[™Ú[ŸY[XØ‹ËŒH™\]Y\İÜ™\ÜÛœÙH˜[Y][ÛÈØÚ[XHÙ[™\˜][ÛÈÙ][™ÜÈŸY[XË\Ù][™ÜØ‹Œ‹ŒHØYÈÙ][™ÜÈœ›ÛH[š\›Û›Y[˜\šXX›\È[™™[˜š[\ÈŸÜ[[Ú[^X‹ŒŒÌÔ“H[™\Ş[˜ÈÙ\ÜÚ[ÛˆX[˜YÙ[Y[Ÿ[[XšXØKŒLËŒH]X˜\ÙHZYÜ˜][ÛˆÛÛ
+[œİ[Y]›ÈZYÜ˜][ÛœÈÜš][ŠHŸZ[ÜÜ[]XŒŒŒ\Ş[˜ÈÔS]Hš]™\ˆ\ÙYHÔS[Ú[^HŸŒËŒ\Ş[˜ÈÛY[\ÙY›Üˆ[İ]›İ[™›Øš[™È
+]Ûˆ˜[˜XÚÊHŸ™\ÜX˜Œ‹ŒˆÙ[™\˜][Ûˆ
+M^[İ]X›\ËĞËXY\œËÙ›Ûİ\œÊHŸ[İØLŒËŒ[XYÙH[™[™È\[™[˜ŞHÙˆ™\ÜXˆŸ\™ÛÛŒ‹XÙ™šXŒËŒKŒ\™ÛÛŒšY\ÜİÛÜ™\Ú[™È
+[\ÜY[ˆ™\]Z\™[Y[ËÈ›İY]\ÙY[ˆ›İ]\ÊHŸ]Û‹Z›ÜÙVØÜ\ÙÜ˜\WXËŒËŒ•Õ[™[™È
+[\ÜYÈ›İY]\ÙY›Üˆ]]›İ]\ÊHŸ]Û‹Yİ[˜KŒŒH™[˜š[HØY[™È
+\ÙYHY[XË\Ù][™ÜØ
+HŸ^X[[‹ŒŒHPSS\œÚ[™È
+›Üˆ]\™HPSSÛÛ™šYÈØY[™ÊHŸÛXÚØŒKÈÓH\™İ[Y[[™[™È
+\ÙYH]šXÛÜ›ŠHŸšXÚLËËŒH\›Z[˜[›Ü›X][™È
+\ÙYHÚXÚ×İÛÛËœX
+HŸ[˜XÚ]XŒËŒ™]HÙÚXÈ
+[\ÜYÈ›İİ\œ™[H\ÙY
+HŸ]\İŒ‹Œ\İ[›™\ˆŸ]\İX\Ş[˜Ú[ØŒŒËˆ\Ş[˜È\İİ\ÜŸ]\İXÛİ˜KŒŒ\İÛİ™\˜YÙHYX\İ\™[Y[ŸY™˜˜\İ]Ûˆ[\ˆŸ^\XKŒLŒİ]XÈ\HÚXÚÙ\ˆ‚ˆÈÈÈ˜]˜TØÜš\Èœ›Û[™‚ŸXÚØYÙH™\œÚ[Ûˆ\œÜÙHŸKKKKKKKK_KKKKKKKK_KKKKKKKK_Ÿ™XXİNŒËŒHRHÛÛ\Û™[œ˜[Y]ÛÜšÈŸ™XXİYÛXNŒËŒH™XXİÓH™[™\™\ˆŸ™XXİ\›İ]\‹YÛXËŒNˆÛY[\ÚYH›İ][™ÈŸZ[Ú[™ÜÜØËŒNH][]KYš\œİÔÔÈœ˜[Y]ÛÜšÈŸ]]Ü™Yš^\˜LËŒÔÔÈ™[™Üˆ™Yš^]]ÛX][Ûˆ
+ÜİÔÔÈYÚ[ŠHŸÜİÜÜØKŒÌÈÔÔÈ˜[œÙ›Ü›X][Ûˆ\[[™HŸXÚYK\™XXİKÍËŒXÛÛˆÛÛ\Û™[ÈŸ^[ÜØKŒŒKŒHÛY[
+\İY\È\[™[˜ŞNÈ\KØ\Ù\È™]Ú[œİXY
+HŸš]XKŒLZ[ÛÛ]ˆÙ\™\‹TˆŸ\\ØÜš\K‹Œˆ\TØÜš\ÛÛ\[\ˆŸš]ZœËÜYÚ[‹\™XXİŒËŒÈš]HYÚ[ˆ›Üˆ™XXİ˜\İ™Yœ™\ÚŸ\Û[KŒLËŒ˜]˜TØÜš\Õ\TØÜš\[\ˆ‚ˆÈÈÈ[[YH™\]Z\™[Y[Â‚Ÿ™\]Z\™[Y[™\œÚ[Ûˆ›İ\ÈŸKKKKKKKKKKK_KKKKKKKK_KKKKKK_Ÿ]ÛˆËŒLŠÈX]Úİ][Y[È[™İˆ›Û™X[š[ÛˆŞ[^Ÿ›ÙKšœÈN
+ÈTÓH[Ù[Hİ\ÜŸœH
+[™YÚ]›ÙKšœÊHŸÔS]H
+[™YÚ]]ÛŠH›È^\›˜[]X˜\ÙHÙ\™\ˆ™YYY‚ˆÈÈÈ^\›˜[ÙXİ\š]HÛÛÈ
+Ü[Û˜[
+B‚ŸÛÛ™\œÚ[Ûˆ]›Ü›H\œÜÙHŸKKKKK_KKKKKKKK_KKKKKKKKK_KKKKKKKK_ŸİX™š[™\ˆ]\İÚ[‹Ó[^ÛXXÓÔÈ\ÜÚ]™HİX™ÛXZ[ˆ\ØÛİ™\HŸ
+›Ú™Xİ\ØÛİ™\JH]\İÚ[‹Ó[^ÛXXÓÔÈ›Øš[™È[™XÚ›ÛÙŞH]Xİ[ÛˆŸØ][˜H]\İÚ[‹Ó[^ÛXXÓÔÈÙXˆÜ˜]Û[™È[™[™Ú[\ØÛİ™\HŸ›X\Ë
+ÈÚ[‹Ó[^ÛXXÓÔÈ™]ÛÜšÈ[™Ü\ØÛİ™\HŸÕĞTÔT‹ŒM
+ÈÚ[‹Ó[^
+™\]Z\™\È˜]˜JHÙXˆ\XØ][ÛˆØØ[›š[™È
+›İY]Ú\™Y
+HŸXÛZH]\İÚ[‹Ó[^ÛXXÓÔÈ[\]KX˜\ÙY[™\˜Xš[]H]Xİ[Ûˆ
+›İY]Ú\™Y
+HŸ\İÜÛœÚ]\İ[^ÕÔÓˆ
+˜\Ú
+HÈÛÛ™šYİ\˜][Ûˆ\ÜÙ\ÜÛY[
+›İY][\[Y[Y
+H‚‹KKB‚ˆÈÈLKˆ]™[Ü\ˆİZYB‚ˆÈÈÈ™\™\]Z\Ú]\Â‚•™\šYH™Y›Ü™HÙ]\‚‚˜İÙ\œÚ[œ]ÛˆK]™\œÚ[ÛˆÈ]\İ™HËŒL‹ÜˆYÚ\‚››ÙHK]™\œÚ[ÛˆÈ]\İ™HNÜˆYÚ\‚›œHK]™\œÚ[Û‚˜‚ˆÈÈÈ[š]X[Ù]\‚ŠŠ•Ú[™İÜÎŠŠ‚˜İÙ\œÚ[˜ÙÎ—\Ù\œ×Ø[˜Ú]X]\—Û™Qš]™W\ÚİÜ˜\XÚİ]š]B‹—ØÜš\×Ù]\İÚ[™İÜËœÌB˜‚ŠŠ“[^ŠŠ‚˜˜\Ú˜ÙÜ]İËÛ˜\ÒXÚİ]š]B˜˜\ÚØÜš\ËÜÙ]\Û[^œÚ˜‚›İØÜš\ÈÜ™X]H™[˜[œİ[]Ûˆ[™›ÙKšœÈ\[™[˜ÚY\Ë[š]X[^™HH]X˜\ÙK[™Ü™X]H™[˜‚‚ˆÈÈÈ[š\›Û›Y[ÛÛ™šYİ\˜][Û‚‚‘Y]XÚİ]š]KË™[˜‚‚˜[šBTÔÔ•NÈ]\İX]Úš]K˜ÛÛ™šYËÈ›ŞH\™Ù]”ÑPÔ‘UÒÑVO\™\XÙK]Ú][Û™Ë\˜[™ÛK\İš[™Â“Ñ×ÓU‘SRS‘“ÈÈP•QÈ›Üˆ™\˜›ÜÙHİ]]“•‘ĞTWÒÑVOHÈÜ[Û˜[ˆÙ]œ›ÛHÎ‹ËÛ™›š\İ™Ûİ‹Ù]™[Ü\œËÜ™\]Y\İX[‹X\KZÙ^B˜‚ˆÈÈÈİÈÈ[ˆH˜XÚÙ[™‚˜İÙ\œÚ[ˆÈœ›ÛHXÚİ]š]KÈ\™XİÜN‚‹—™[—ØÜš\×]Û‹™^HØÜš\×[—ÛØØ[œHK\ÜK\™[ØY˜‚•HK\™[ØY›YÈ[˜X›\È]]Ë\™[ØYÛˆš[HÚ[™Ù\È
+]™[ÜY[Û›JK‚‚˜XÚÙ[™\È]˜Z[X›H]ˆ‹ËÖÎŒWNTHØİ[Y[][Ûˆ‹ËÖÎŒWNØ\KÙØÜØ‚ˆÈÈÈİÈÈ[ˆHœ›Û[™‚’[ˆHÙ\\˜]H\›Z[˜[‚‚˜İÙ\œÚ[˜ÙXÚİ]š]Wœ›Û[™›œH[ˆ]‚˜‚‘œ›Û[™\È]˜Z[X›H]ˆ‹ËÌLËŒŒŒNLMÌØ‚ˆÈÈÈİÈÈ^Xİ]H[\Ü[ØÜš\Â‚˜İÙ\œÚ[ˆÈÚXÚÈ^\›˜[ÛÛ]˜Z[Xš[]B‹—™[—ØÜš\×]Û‹™^HØÜš\×ÚXÚ×İÛÛËœB‚ˆÈ[œÜXİH]X˜\ÙH
+XYÙÚ[™ÊB‹—™[—ØÜš\×]Û‹™^HØÜš\×ÚXÚ×Ù‹œB‚ˆÈ™KZ[š]X[^™HH]X˜\ÙH
+Ü™X]\ÈX›\È
+È™\ÙYYÈY˜][Ë›Û‹Y\İXİ]™JB‹—™[—ØÜš\×]Û‹™^HØÜš\×[š]X[^™WÙ]X˜\ÙKœB˜‚ˆÈÈÈİÈÈ[ˆ\İÂ‚˜İÙ\œÚ[ˆÈ[˜XÚÙ[™\İÂ‹—™[—ØÜš\×]Û‹™^H[H]\İ˜XÚÙ[™\İ×]‚‚ˆÈÜˆ\ÙHHÛÛ™[šY[˜ÙH˜]Úš[N‚œ[—İ\İË˜˜]]‚‚ˆÈÜXÚYšXÈ\İ[Ù[N‚‹—™[—ØÜš\×]Û‹™^H[H]\İ˜XÚÙ[™\İ×[š]\İÜØÛÜWÛX[˜YÙ\‹œH]‚‚ˆÈÚ]Ûİ™\˜YÙN‚‹—™[—ØÜš\×]Û‹™^H[H]\İ˜XÚÙ[™\İ×KXÛİX˜XÚÙ[™KXÛİ‹\™\Ü]\›K[Z\ÜÚ[™Â˜‚˜İÙ\œÚ[ˆÈœ›Û[™\HÚXÚÂ˜Ùœ›Û[™›œØÈK[›Ñ[Z]‚ˆÈœ›Û[™[[™Â›œH[ˆ[˜‚ˆÈÈÈİÈÈZ[Hœ›Û[™
+›ÙXİ[ÛŠB‚˜İÙ\œÚ[˜ÙXÚİ]š]Wœ›Û[™›œH[ˆZ[ˆÈİ]]ˆœ›Û[™Ù\İÂ˜‚•H›ÙXİ[ÛˆZ[›ÙXÙ\Èœ›Û[™Ù\İÚ[™^š[[™Z[šYšYY\ÜÙ]ËˆH˜XÚÙ[™Ù\È›İİ\œ™[HÙ\™H\ÙHš[\È8 %H™]™\œÙH›ŞHÜˆÙ\\˜]Hİ]XÈš[HÙ\™\ˆÛİ[™H™YYY›ÜˆH›ÙXİ[Ûˆ\Ş[Y[‚‚ˆÈÈÈ›İX›\ÚÛİ[™ÈÛÛ[[Ûˆ\ÜİY\Â‚ŠŠ˜XÚÙ[™İ\È]œ›Û[™Ø[››İ™XXÚHTNŠŠ‚‹HÛÛ™š\›HTÔÔ•N\ÈÙ][ˆ™[˜‚‹HÛÛ™š\›Hš]K˜ÛÛ™šYËØ›ŞH\™Ù]\È‹ËÖÎŒWN‚‹H™\šYHH˜XÚÙ[™\È[›š[™Îˆİ\›‹ËÖÎŒWNØ\KİŒKÚX[‚‚ŠŠ•ÙX”ÛØÚÙ]ÛÛ›™Xİ[Ûˆ˜Z[ÎŠŠ‚‹HÚXÚÈ]Hš]H›ŞH›ÜØ\™ÈÙX”ÛØÚÙ]Ë‚‹HÛÛ™š\›HH˜XÚÙ[™ÜX]Ú\Ë‚‚ŠŠ”ØØ[ˆ™]™\ˆİ\È
+È›Ü˜šY[ŠNŠŠ‚‹HÛÛ™š\›H]]Üš^˜][Û—ØÛÛ™š\›YYˆYXÛˆH\ÜÙ\ÜÛY[ˆHRHÚİÜÈHØ\›š[™È˜[›™\ˆYˆ›İÛÛ™š\›YY‚‚ŠŠ”ØØ[ˆİ\È]\ÙHˆÛÛ\]\È[œİ[HÚ]›È\ÜÙ]ÎŠŠ‚‹HİX™š[™\ˆ[™ÓH\™H›İ[œİ[YˆH\ÙHİ[ÛÛ\]\È8 %]ÙÜÈ”İX™š[™\ˆ›İ[œİ[Y8 %İX™ÛXZ[ˆ\ØÛİ™\HÚÚ\Yˆ‚‹H[ˆÚXÚ×İÛÛËœXÈÙYHÚXÚÛÛÈ\™H]˜Z[X›K‚‚ŠŠ”\ÙHˆ\È[Ø^\ÈÒÒTQŠŠ‚‹H\È\È^XİYˆTÓXÛZH[YÜ˜][Ûˆ\È›İ[\[Y[YY]ˆ\ÙHˆ˜Z\Ù\È\ÙTÚÚ\Y[˜ÛÛ™][Û˜[K‚‚ŠŠ”ˆÙ[™\˜][Ûˆ˜Z[ÎŠŠ‚‹H™\ÜXˆ™\]Z\™\È]H\™Ù]š[H]™HÜš]X›KˆÚXÚÈ\›Z\ÜÚ[ÛœÈÛˆ]KÜ™\ÜËØ‚‹H[œÜXİH]KÛÙÜËÕ[š]š]K›ÙØ›ÜˆHÜXÚYšXÈ\œ›Ü‹‚‚ŠŠ˜UPTÑWÕT“Ø\›š[™ÜÈ[ˆÙÜÎŠŠ‚‹HH™[‹™^[\X\Ù\ÈÜ[]N‹ËËË‹Ù]KÙ]X˜\ÙKÕ[š]š]K™˜
+›Û‹X\Ş[˜ÈÓŠKˆHÛÙH™\]Z\™\ÈÜ[]JØZ[ÜÜ[]N‹ËËø )˜ˆ[œİ\™HUPTÑWÕT“[ˆ™[˜\Ù\ÈH
+ØZ[ÜÜ[]Xš]™\ˆ™Yš^‚‚ŠŠ“][\H™˜š[\È[ˆ]KÙ]X˜\ÙKØŠŠ‚‹HXÚİ]š]K™˜[™ØØ[˜\™˜\™H[\ÙYYØXŞHš[\ËˆÛ›H[š]š]K™˜\ÈXİ]™K‚‚‹KKB‚ˆÈÈL‹ˆ[\Ü[XÚšXØ[ØœÙ\˜][ÛœÂ‚ˆÈÈÈ™\šYšYY\ÜİY\Â‚ŠŠ˜XÚÙ[™Y™\ÜÎŠŠ‚’ÙY\HÛÛ™šYİ\™Y˜XÚÙ[™Üİ[™Ü[YÛ™YÚ]H›ŞH\™Ù]‚‚ŠŠ–T[™XÛZHY\\œÈ›İÚ\™YŠŠ‚˜ÛÛØÛÛ™šYËX[[ÛÛX[˜YÙ\˜HØØ[ˆ›Ùš[\Ë[™‘PQQK›Y[™Y™\™[˜ÙHÕĞTÔT[™XÛZH\Èİ\ÜY[YÜ˜][ÛœËˆ›È˜\ØY\\‹œXÜˆXÛZWØY\\‹œX^\İÈ[ˆ˜XÚÙ[™Ú[YÜ˜][ÛœËØˆ\ÙHˆÙˆHÜ˜Ú\İ˜]Üˆ[˜ÛÛ™][Û˜[H˜Z\Ù\È\ÙTÚÚ\YˆH\ÜÙ\ÜÛY[™XXÚ\ÈÓÓTUQ]H[ÜİÚYÛšYšXØ[]]ÛX]Y[™\˜Xš[]HØØ[›š[™È™]™\ˆØØİ\œË‚‚ŠŠ[[XšXÈ›İ\ÙYŠŠ‚•H[[XšXØXÚØYÙH\È[œİ[Y[™[ˆ[\HZYÜ˜][ÛœËØ\™XİÜH^\İËˆ[ØÚ[XHX[˜YÙ[Y[\Ù\È˜\ÙK›Y]Y]K˜Ü™X]WØ[Ûˆİ\\ˆ\ÈYX[œÈØÚ[XHÚ[™Ù\È™\]Z\™HZ]\ˆX[X[H›Ü[™ËÜ™XÜ™X][™ÈH]X˜\ÙHÜˆÜš][™È[[XšXÈZYÜ˜][ÛœÈH[™ˆ›ÜˆHØØ[ÛÛ\È\ÈX[˜YÙXX›K]ØÚ[XHšY™]ÙY[ˆ™\œÚ[ÛœÈ\ÈH™X[š\ÚË‚‚ŠŠ•™YHÔS]H]X˜\ÙHš[\ÎŠŠ‚˜XÚİ]š]K™˜[™ØØ[˜\™˜›İ^\İ[ˆ]KÙ]X˜\ÙKØœ›ÛHX\›Y\ˆ˜[Z[™È]\˜][ÛœËˆ™Z]\ˆ\È™Y™\™[˜ÙY[ˆİ\œ™[ÛÙKˆ^HX^HÛÛZ[ˆYİ™\ˆ\İ]H[™Úİ[™H[]YÈ]›ÚYÛÛ™\Ú[Û‹‚‚ŠŠ”›ÙÜ™\ÜÈÛÛ›™Xİ[ÛŠŠ‚•Hœ›Û[™\Ù\ÈHYÙHÜİ›ÜˆÙX”ÛØÚÙ]Ëˆ™\Ù\™HÙX”ÛØÚÙ]›ÜØ\™[™ÈÚ[ˆÚ[™Ú[™ÈH›ŞK‚‚ŠŠ˜^[ÜØXÛ\™Y][\ÙYŠŠ‚˜^[ÜØ\È\İY[ˆXÚØYÙKšœÛÛ˜\[™[˜ÚY\È[™[œİ[Y]\KØ\Ù\È˜]]™H™]ÚˆH^[ÜÈXÚØYÙHYÈLĞˆÈH[™H›Üˆ›È™X\ÛÛ‹‚‚ŠŠ‘[\HÛÛ\Û™[[™][]H\™XİÜšY\ÎŠŠ‚˜œ›Û[™ÜÜ˜ËØÛÛ\Û™[ËØ\ÜÙ\ÜÛY[ËØÚ\ËØ\Ú›Ø\™Øš[™[™ÜËØ™\ÜËØÛÚÜËØ[™][ËØ\™H[[\H\™XİÜšY\Ëˆ\ÈİYÙÙ\İÈ[›™Y][š[\[Y[YXÛÛ\ÜÚ][Ûˆ8 %İ\œ™[H[ÙÚXÈ\È[›[™Y[ÈHYÙHÛÛ\Û™[Ë‚‚ŠŠ˜\™ÛÛŒ‹XÙ™šX[™]Û‹Z›ÜÙX[\ÜY][\ÙYŠŠ‚›İXÚØYÙ\È\™H[ˆ™\]Z\™[Y[Ë[™[œİ[YˆH\XØ][Ûˆ\È›È]][XØ][Ûˆ›İ]\Ë›È•Õ\ÜİX[˜ÙK[™›È\ÜİÛÜ™\Ú[™È[ˆHİ\œ™[ÛÙX˜\ÙKˆHÙXÜ™]ÚÙ^XÙ][™È^\İÈ]\È›İ\ÙY[]Ú\™H[ˆH\XØ][ÛˆÙÚXË‚‚ŠŠ˜[˜XÚ]X[\ÜY][\ÙYŠŠ‚“\İY[ˆ™\]Z\™[Y[Ë]›İ[\ÜY[ˆ[H\XØ][Ûˆ[Ù[K‚‚ŠŠ˜[Ù[\ËÛX[X[İ\İ[™ËØ[™[Ù[\Ëİ˜[Y][Û‹Ø\™H[\NŠŠ‚•\ÙH\™XİÜšY\È^\İ]ÛÛZ[ˆ›È]Ûˆš[\ËˆHÜšYÚ[˜[ÜXÚYšXØ][Ûˆ\ØÜšX™YX[X[š[™[™ÈX[˜YÙ[Y[[™˜[Y][ÛˆÛÜšÙ›İÜË]^HÙ\™H›İ[\[Y[Y‚‚ŠŠ˜™\Ûİ\˜Ù\ËÜ™[YYX][Û—ØØ][ÙËØ[™™\Ûİ\˜Ù\ËÜØÚ[X\ËØ\™H[\NŠŠ‚”™Y™\™[˜ÙY[ˆH\™XİÜHİXİ\™HØİ[Y[][Ûˆ[™ÜšYÚ[˜[ÜXË]›ÈÛÛ[š[\ÈÙ\™HÜ™X]Y‚‚ŠŠ˜ØØ[—Ü˜]WÛ[Z]\˜›İÚ\™YŠŠ‚˜˜]WÛ[Z]\‹œX[\[Y[ÈHØØ[”˜]S[Z]\”™YÚ\İX›Üˆ\‹X\ÜÙ\ÜÛY[İ]›İ[™˜]H[Z][™ËˆHÙ][™ÜËœ™\]Y\İÜ˜]WÛ[Z]˜[YH\È\ÜÙYÈ\ØÛİ™\—ÜİX™ÛXZ[œÊ
+X[™X\Ù[™Ú[Ê
+X\ÈHÛÛ™šYÈ\˜[Y]\‹]HÚÙ[ˆXÚÙ]ØØ[”˜]S[Z]\˜Û\ÜÈ\È›İXİX[H\ÙY[ˆHY\\œË‚‚ˆÈÈÈİ[X[š\ÚÜÂ‚ŠŠ˜™\šYOQ˜[ÙX[ˆÛY[Ø[ÎŠŠ‚”Ù]™\˜[XÙ\È[ˆHÛÙH
+K™Ë‹ÛÜœ×Ø\ÜÙ\ÜÛY[œX[™Ú[ÛX\\‹œXÛÛ™šYİ\˜][Û—Ø\ÜÙ\ÜÛY[[ˆHÜ˜Ú\İ˜]ÜŠH\ÙH\Ş[˜ĞÛY[
+™\šYOQ˜[ÙJXÈ\ØX›HÈÙ\YšXØ]H™\šYšXØ][Û‹ˆ\È\ÈXØÙ\X›H›ÜˆHØØ[ÙXİ\š]H\İ[™ÈÛÛÚ\™HH\™Ù]X^H]™HÙ[‹\ÚYÛ™YÙ\YšXØ]\Ë]]YX[œÈHÛÛØ[››İ]XİÙ\Z[ˆÈ\ÜİY\È[™İ\™\ÜÙ\ÈÔÓ\™[]Yš[™[™ÜÈœ›ÛHÜÙHÛÙH]ËˆHÛÙHYÈÈ›ÜXNˆÍLXÛÛ[Y[ÈÈXÚÛ›İÛYÙH\Ë‚‚ŠŠ“›È]][XØ][ÛˆÛˆ[HTH[™Ú[ŠŠ‚•H˜XÚÙ[™\È›È]][XØ][ÛˆZY]Ø\™Kˆ[H›ØÙ\ÜÈÛˆHØ[YHXXÚ[™H]Û›İÜÈHÜØ[ˆ™XY[™[ÙYH[\ÜÙ\ÜÛY[È[™š[™[™ÜËˆ\È\ÈXØÙ\X›H›ÜˆHØØ[Üİ[Û›HÛÛ]Úİ[™HØİ[Y[YÛX\›Kˆ]Û‹Z›ÜÙX[™\™ÛÛŒ‹XÙ™šX\™H[œİ[YİYÙÙ\İ[™È]][XØ][ÛˆØ\È[›™Y‚‚ŠŠ”ÙXÜ™]Ù^H\È\™ÛÙY[ˆÛÛ™šYËœXŠŠ‚•HY˜][ÙXÜ™]ÚÙ^HH™]‹\ÙXÜ™]ZÙ^KXÚ[™ÙKZ[‹\›ÙXİ[Ûˆ˜\ÈHÙ[ZÛ›İÛˆİš[™ËˆYˆ]][XØ][Ûˆ\ÈYY]\‹\È]\İ™H›İ]YˆHİ\\Ø\›š[™ÈÚ[ˆHY˜][Ù^H\È[ˆ\ÙHÛİ[™H[[‚‚ŠŠ“›È[œ]˜[Y][ÛˆÛˆØÛÜWİ˜[YXŠŠ‚˜ØÛÜQ[PÜ™X]KœØÛÜWİ˜[YX\È˜[Y]Y\È[››İ]YÜİ‹šY[
+Z[—Û[™İLKX^Û[™İLL
+WX8 %Û›H[™İ\ÈÚXÚÙYˆHX[XÚ[İ\ÈÜˆZ\ØÛÛ™šYİ\™YØÛÜH[HÚ][ˆ[˜[YTÜˆÛXZ[ˆÚ[Û›H˜Z[]ØØ[ˆ[YHÚ[ˆØÛÜSX[˜YÙ\˜šY\ÈÈ\œÙH]
+[™ÙÜÈHØ\›š[™ÊKˆ›È˜[Y][Ûˆ]Ü™X][Ûˆ[YH™]™[ÈØ\˜˜YÙH[šY\Ë‚‚ŠŠ“›ÈÔÔ‘ˆ›İXİ[ÛŠŠ‚”Ú[˜ÙH\™H\È›ÈÙ\ÜÚ[Û‹X˜\ÙY]][XØ][Û‹ÔÔ‘ˆ\È›İ\XØX›H›ÜˆHİ\œ™[ÛÙX˜\ÙKˆYˆ]][XØ][Ûˆ\ÈYY\Ú[™ÈÛÛÚÚY\ËÔÔ‘ˆÚÙ[œÈÚ[™H™YYY‚‚ŠŠ˜ØØ[—Ù\˜][Û—ÜÙXÛÛ™Ø[Y[İ]›İ[™›Ü˜ÙYŠŠ‚˜Ù][™ÜË›X^ÜØØ[—Ù\˜][Û—ÜÙXÛÛ™ÈHÍŒ\È\ÜÙY[ÈHØÛÜHÛ˜\Úİ]HÜ˜Ú\İ˜]ÜˆÙ\È›İÚXÚÈ[\ÙY[YH™]ÙY[ˆ\Ù\ËˆHİXÚÈÛÛİXœ›ØÙ\ÜÈØ[ˆÛH\ÜÙ\ÜÛY[[ˆ•S“’S‘Èİ]H[™Yš[š][KˆİXœ›ØÙ\ÜÈ[Y[İ]È\™H[™›Ü˜ÙY]HY\\ˆ]™[
+QUSÕSQSÕU\ˆY\\ŠH]›İ]HÜ˜Ú\İ˜]Üˆ]™[‚‚‹KKB‚ˆÈÈLËˆÛÜÜØ\B‚Ÿ\›HYš[š][ÛˆŸKKKKK_KKKKKKKKKK_Ÿ
+Š•T
+Šˆ[™\˜Xš[]H\ÜÙ\ÜÛY[[™[™]˜][Ûˆ\İ[™ËˆH˜XİXÙHÙˆY[YZ[™È[™^Ú][™ÈÙXİ\š]HÙXZÛ™\ÜÙ\È[ˆHŞ\İ[H[™\ˆ^XÚ]]]Üš^˜][Û‹ˆŸ
+Š\ÜÙ\ÜÛY[
+ŠˆHÚ[™ÛHT[™ØYÙ[Y[[ˆ[š]š]KˆÛ™H\ÜÙ\ÜÛY[\ÈÛ™Hš[X\H\™Ù]T“HØÛÜKÛ™HØØ[ˆ›Ùš[K[™X^H›ÙXÙHX[Hš[™[™ÜÈ[™™\ÜËˆŸ
+Š\ÜÙ\ÜÛY[ÛÙJŠˆ[š\]YH[X[‹\™XYX›HY[YšY\ˆ›Üˆ[ˆ\ÜÙ\ÜÛY[ˆ›Ü›X]ˆT^ÖQPTŸK^Í‹RVX
+K™Ë‹TLŒKPLÑPÌX
+KˆÙ[™\˜]YH\ÜÙ\ÜÛY[ËœN—ÙÙ[™\˜]WØÛÙJ
+XˆŸ
+Š‘š[™[™ÈÛÙJŠˆ[š\]YHÙ\]Y[X[Y[YšY\ˆ›ÜˆHš[™[™ÈÚ][ˆ[ˆ\ÜÙ\ÜÛY[ˆ›Ü›X]ˆTS““˜
+K™Ë‹TLXTL˜
+Kˆ\ÜÚYÛ™YHš[™[™×Û›Ü›X[^™\‹œN—Û™^ØÛÙJ
+XˆŸ
+Š”ØØ[ˆ›Ùš[JŠˆÛÛ™šYİ\˜][Ûˆ]ÛÛ›ÛÈÚ]H\ÜÙ\ÜÛY[Ù\Ëˆ™YH›Ùš[\Îˆ\ÜÚ]™X
+™XY[Û›HØœÙ\˜][ÛŠKİ[™\™
+ÛÛ›ÛYXİ]™H\İ[™ÊKÛÛ\™Z[œÚ]™X
+^[™YXİ]™H\İ[™ÊKˆŸ
+Š”ØÛÜJŠˆHÙ]Ùˆ]]Üš^™Y\™Ù]È›Üˆ[ˆ\ÜÙ\ÜÛY[ˆYš[™Y\ÈØÛÜQ[X™XÛÜ™ÈÚ]\\ÎˆÛXZ[˜Üİ˜[YX\ØY™\ÜØÚY˜\›Ü]^Û\Ú[Û˜ˆŸ
+Š”ØÛÜHÛ˜\Úİ
+Šˆ[ˆ[[]]X›H”ÓÓˆÛÜHÙˆH\ÜÙ\ÜÛY[	ÜÈØÛÜH[šY\ÈZÙ[ˆ]ØØ[ˆİ\ˆİÜ™Y[ˆ\ÜÙ\ÜÛY[œØÛÜWÜÛ˜\Úİˆ™]™[ÈZY\ØØ[ˆØÛÜHÚ[™Ù\Èœ›ÛHY™™Xİ[™ÈH[›š[™ÈØØ[‹ˆŸ
+Š“Ü˜Ú\İ˜]ÜŠŠˆ\ÜÙ\ÜÛY[Ü˜Ú\İ˜]Ü˜Û\ÜÈ[ˆÛÜ™KÛÜ˜Ú\İ˜]Ü‹œXˆÛÛÜ™[˜]\ÈHÙ\]Y[X[^Xİ][ÛˆÙˆ[\ÜÙ\ÜÛY[\Ù\È\ÈHÚ[™ÛH\Ş[˜Ú[ÈÛÜ›İ][™KˆŸ
+Š’›Ø“X[˜YÙ\ŠŠˆÛÜ™KÚ›Ø—ÛX[˜YÙ\‹œXˆ\XØ][Û‹]ÚYHÚ[™Û]Ûˆ]˜XÚÜÈ[™X[˜YÙ\È\Ş[˜Ú[È˜XÚÙÜ›İ[™\ÚÜËˆ[™›Ü˜Ù\ÈHX^ØÛÛ˜İ\œ™[Ú›ØœØ[Z]ˆŸ
+Š”\ÙJŠˆÛ™Hİ\[ˆH\ÜÙ\ÜÛY[ÛÜšÙ›İÈ
+K™Ë‹™XÛÛ›˜Z\ÜØ[˜ÙKXÚ›ÛÙŞH]Xİ[ÛŠKˆXXÚ\ÙHÜ™X]\ÈÛ™HØØ[’›Ø˜ˆ›İËˆŸ
+Š”ØØ[’›ØŠŠˆHØØ[’›Ø˜]X˜\ÙH™XÛÜ™˜XÚÚ[™ÈH^Xİ][ÛˆÙˆÛ™H\ÜÙ\ÜÛY[\ÙKˆ\Èİ]\È
+[™[™ËÜ[›š[™ËØÛÛ\]YÙ˜Z[YÜÚÚ\YØØ[˜Ù[Y
+K[Z[™Ë[™[ˆ\œ›ÜˆY\ÜØYÙKˆŸ
+Š“›Ü›X[^™Yš[™[™ÊŠˆš[™[™×Û›Ü›X[^™\‹“›Ü›X[^™Yš[™[™Ø]XÛ\ÜËˆHÛÛ[[Ûˆ[\›˜[›Ü›X]›ÜˆHš[™[™È™Y›Ü™H]\ÈÜš][ˆÈH]X˜\ÙKˆ[\ÜÙ\ÜÛY[[Ù[\È›ÙXÙH\È›Ü›X]ˆŸ
+Š”\ÙTÚÚ\Y
+Šˆ]Ûˆ^Ù\[Ûˆ˜Z\ÙYH[ˆÜ˜Ú\İ˜]Üˆ\ÙH]\È[[[Û˜[H›İY][\[Y[Y
+Üˆ›İ\XØX›JKˆH\ÙH\ÈX\šÙYÒÒTQ[™^Xİ][ÛˆÛÛ[Y\ËˆŸ
+Š”ØÛÜU˜[Y][Û‘\œ›ÜŠŠˆ]Ûˆ^Ù\[Ûˆ˜Z\ÙYHØÛÜSX[˜YÙ\˜Üˆ\™Ù]˜[Y]Ü˜Ú[ˆHT“˜Z[ÈØÛÜHÜˆİXİ\˜[˜[Y][Û‹ˆÛ›H˜Z\ÙY[ˆ\ÙHNÈØ]\Ù\ÈH[\™H\ÜÙ\ÜÛY[È˜Z[ˆŸ
+ŠXİ]š]SÙÊŠˆHİXİ\™Y]™[[HÜš][ˆÈHXİ]š]WÛÙÜØX›HH]™[X[˜YÙ\˜ˆXXÚÙÈ\È[ˆ]™[İ\XY\ÜØYÙX[™Ù]™\š]XˆÚİÛˆ[ˆHRH›ÙÜ™\ÜÈ[™[ˆŸ
+Š“]™RÜİ™\İ[
+Šˆ]XÛ\ÜÈœ›ÛH]™WÚÜİÙ]Xİ[Û‹œXˆÛÛZ[œÈH™\ÜÛœÙHY]Y]H›ÜˆH›Ø™YT“ˆİ]\ÈÛÙK]KÙ\™\ˆXY\‹XÚ›ÛÙÚY\Ë™\ÜÛœÙHXY\œËˆŸ
+Š”İX™ÛXZ[Ø[™Y]JŠˆ]XÛ\ÜÈœ›ÛHİX™ÛXZ[—Ù\ØÛİ™\KœXˆ™\™\Ù[ÈÛ™HİX™ÛXZ[ˆ›İ[™HİX™š[™\ˆÚ][ˆ[—ÜØÛÜX›YËˆ™]™\ˆ]]ÛX]XØ[H™XÛÛY\È[ˆ]]Üš^™Y\™Ù]ˆŸ
+Š‘\ØÛİ™\™Y[™Ú[
+Šˆ]XÛ\ÜÈœ›ÛH[™Ú[ÛX\\‹œXˆ™\™\Ù[ÈÛ™HT“\ØÛİ™\™YHÜ˜]Û[™Ë›Ø›İËÜˆÚ][X\ˆ\ÈT“]Y]Ùİ]\ÈÛÙK\ØÛİ™\HÛİ\˜ÙKˆŸ
+Š•XÚ›ÛÙŞQ]Xİ[ÛŠŠˆ]XÛ\ÜÈœ›ÛHXÚ›ÛÙŞWÙ]Xİ[Û‹œXˆÛ™H]XİYXÚ›ÛÙŞHÚ]˜[YK™\œÚ[Û‹ÛÛ™šY[˜ÙK]šY[˜ÙK[™]Xİ[ÛˆÛİ\˜ÙKˆŸ
+Š‘^Xİ]]™Hİ[[X\JŠˆHÚÜˆ™\Ü\H
+^Xİ]]™WÜİ[[X\X
+HÛÛZ[š[™ÎˆÛİ™\‹ĞË^Xİ]]™Hİ[[X\Kš\ÚÈX›K[™™[YYX][Ûˆ›ØYX\ˆ›È]Z[Yš[™[™ÈÙXİ[ÛœËˆŸ
+Š‘[XÚšXØ[
+ŠˆHÛÛ\]Hˆ™\Ü\H
+[İXÚšXØ[
+HÚ][ÙXİ[ÛœÈ[˜ÛY[™È\‹Yš[™[™È]Z[ËÕĞTÔÛİ™\˜YÙK[™\[™XÙ\ËˆŸ
+Š’ÑUŠŠˆÒTĞHÛ›İÛˆ^Ú]Y[™\˜Xš[]Y\ÈØ][ÙËˆH\İXZ[Z[™YHHTÈŞX™\œÙXİ\š]H[™[™œ˜\İXİ\™HÙXİ\š]HYÙ[˜ŞHÙˆÕ‘\È]]™H™Y[ˆXİ]™[H^Ú]Y[ˆHÚ[ˆŸ
+Š“•‘
+Šˆ˜][Û˜[[™\˜Xš[]H]X˜\ÙKˆ’TÕ	ÜÈ]]Üš]]]™H]X˜\ÙHÙˆÕ‘H™XÛÜ™ÈÚ]Õ”ÔÈØÛÜ™\ËˆXØÙ\ÜÙYšXHÎ‹ËÜÙ\šXÙ\Ë›™›š\İ™Ûİ‹Ü™\İÚœÛÛ‹Øİ™\ËÌ‹ŒˆŸ
+ŠÕ”ÔÊŠˆÛÛ[[Ûˆ[™\˜Xš[]HØÛÜš[™ÈŞ\İ[KˆH[Y\šXØ[ØÛÜ™H
+8 $ÌL
+H[™XØ][™È[™\˜Xš[]HÙ]™\š]Kˆ[š]š]H\Ù\ÈÕ”ÔÈŒËŒHœ›ÛH•‘]HÚ[ˆ]˜Z[X›KˆŸ
+ŠÕÑJŠˆÛÛ[[ÛˆÙXZÛ™\ÜÈ[[Y\˜][Û‹ˆHØ]YÛÜš^˜][ÛˆÙˆÛÙØ\™HÙXZÛ™\ÜÙ\ËˆİÜ™Y\ÈH\İÙˆİš[™ÜÈ
+K™Ë‹ÈÕÑKMLÈ—X
+H[ˆš[™[™ÜËˆŸ
+Š“ÕĞTÔÜL
+ŠˆÕĞTÔ	ÜÈ\İÙˆHÜ[ˆ[ÜİÜš]XØ[ÙXˆ\XØ][ÛˆÙXİ\š]Hš\ÚÜËˆ[š]š]HX\Èš[™[™ÜÈÈÕĞTÔØ]YÛÜšY\È
+K™Ë‹LŒŒH˜
+KˆÛÈ™\œÚ[ÛœÈ\™Hİ\ÜYˆŒŒH[™ŒKˆŸ
+Š•˜[Y][Ûˆİ]\ÊŠˆ\‹Yš[™[™Èİ]\ÈÙ]HH[X[ˆ™]šY]Ù\ˆİ[X[8¡¤ˆ[™\—Ú[™\İYØ][Û˜8¡¤ˆÛÛ™š\›YYÈ˜[ÙWÜÜÚ]]™XÈ›İÜ™\›ÙXÚX›XÈXØÙ\YÜš\ÚØˆŸ
+Š”™[YYX][Ûˆİ]\ÊŠˆ\‹Yš[™[™È˜XÚÚ[™ÈÙˆš^›ÙÜ™\ÜÎˆÜ[˜8¡¤ˆ[—Ü›ÙÜ™\ÜØ8¡¤ˆš^YÈ\X[WÙš^YÈÛÛÙš^ÈY™\œ™YˆŸ
+Š”™]\İİ]\ÊŠˆY\ˆHš^\ÈÛZ[YYˆ›İÜ™]\İY8¡¤ˆš^YÈİ[İ[™\˜X›XÈ\X[WÙš^YÈ›İÜ™\›ÙXÚX›XˆŸ
+Š‘]šY[˜ÙJŠˆHš[HÜˆ^›İH]XÚYÈHš[™[™ËˆİÜ™YÛˆ\ÚÈ]]KÙ]šY[˜ÙKŞØ\ÜÙ\ÜÛY[ØÛÙ_KŞÙš[™[™×ÚYKØˆÒKLMˆ\ÚYˆŸ
+Š”™\ÜÛÙJŠˆ[š\]YHY[YšY\ˆ›ÜˆHÙ[™\˜]Y™\Üˆ›Ü›X]ˆ”^ĞTÔÑTÔÓQS•ĞÓÑ_K^ÕTWĞP”ŸX
+K™Ë‹”UTLŒKPLÑPÌKQ•S
+KˆŸ
+Š•[š]š]JŠˆH˜[YHÙˆH\XØ][Û‹ˆH›Ú™Xİ›Û\ˆ\È˜\[™[ˆX\›Y\ˆ[\›˜[˜[YHØ\ÈXÚİ]š]X][ÛÙH[™RH\Ù\È[š]š]XˆŸ
+Š’XÚİ]š]JŠˆHİX™\™XİÜH]ÛÛZ[œÈ[\XØ][ÛˆÛİ\˜ÙHÛÙKˆH˜[YH\X\œÈ[ˆÙÈš[H˜[Y\È
+XÚİ]š]K›ÙØ
+H[™[ˆ[\ÙY]X˜\ÙHš[H
+XÚİ]š]K™˜
+KˆŸ
+Š“T
+ŠˆØØ[[™\˜Xš[]H\ÜÙ\ÜÛY[[™[™]˜][Ûˆ\İ[™È8 %HÛÜšÚ[™È˜[YH›ÜˆHİ™\˜[›Ú™Xİ›Û\ˆ
+˜\Ø
+Kˆ›İ\ÙY[œÚYHH\XØ][ÛˆÛÙKˆŸ
+ŠœY[XË\Ù][™ÜÊŠˆ]ÛˆXœ˜\H]™XYÈ[š\›Û›Y[˜\šXX›\È[™™[˜š[\È[ÈHY[XÈ[Ù[ˆ\ÙYH˜XÚÙ[™ØÛÛ™šYËœXˆŸ
+Š˜Z[ÜÜ[]JŠˆ]ÛˆXœ˜\H›İšY[™È\Ş[˜ÈXØÙ\ÜÈÈÔS]Kˆ™\]Z\™YHÔS[Ú[^IÜÈ\Ş[˜È[™Ú[™H›ÜˆÔS]H]X˜\Ù\ËˆŸ
+Š˜\Ş[˜Ú[ÊŠˆ]Û‰ÜÈZ[Z[ˆ\Ş[˜ÈKÓÈœ˜[Y]ÛÜšËˆ[˜XÚÙÜ›İ[™›ØœË]X˜\ÙH]Y\šY\Ë[™ÛÛİXœ›ØÙ\ÜÈØ[È[ˆ\È\Ş[˜ÈÛÜ›İ][™\ËˆŸ
+Š•ÚÙ[ˆXÚÙ]
+Šˆ˜]H[Z][™È[ÛÜš]H\ÙYHØØ[”˜]S[Z]\˜ˆÚÙ[œÈ\™HYY]Hš^Y˜]NÈXXÚ™\]Y\İÛÛœİ[Y\ÈÛ™HÚÙ[‹ˆ™\]Y\İÈ›ØÚÈÚ[ˆÚÙ[œÈ\™H^]\İYˆŸ
+Š”ÛY[™ÈÚ[™İÊŠˆ˜]H[Z][™È[ÛÜš]H\ÙYH˜]S[Z]ZY]Ø\™Xˆ˜XÚÜÈ™\]Y\İ[Y\İ[\È[ˆH\]YNÈ]šXİÈ[Y\İ[\ÈÛ\ˆ[ˆHÚ[™İËˆŸ
+Š’”ÓÓ“
+Šˆ”ÓÓˆ[™\È›Ü›X]ˆÛ™H”ÓÓˆØš™Xİ\ˆ[™Kˆ\ÙYHİX™š[™\‹[™Ø][˜H›ÜˆZ\ˆİ]]ˆ[š]š]H\œÙ\È\ÙH[™KXK[[™H[ˆY\\ˆ\œÙWÛİ]]
+
+XY]ÙËˆŸ
+Š›][PZ[
+Šˆ™\ÜX‰ÜÈÛË\\ÜÈˆZ[Y]Ùˆ™\]Z\™YÈÙ[™\˜]HHX›HÙˆÛÛ[ÈÚ]ÛÜœ™XİYÙH[X™\œÈ
+Hš\œİ\ÜÈÛÛXİÈ[šY\ÎÈHÙXÛÛ™™[™\œÈ[JKˆŸ
+Š”ÔÔ‘ŠŠˆÙ\™\‹TÚYH™\]Y\İ›Ü™Ù\Kˆ[ˆ]XÚÈÚ\™H[ˆY™\œØ\HØ]\Ù\ÈHÙ\™\ˆÈXZÙH™\]Y\İÈÈ[š[[™Y\™Ù]Ëˆ[š]š]IÜÈØÛÜSX[˜YÙ\˜[™\™Ù]˜[Y]Ü˜›İšYHÔÔ‘ˆ›İXİ[Û‹ˆŸ
+ŠÛİYY]Y]H[™Ú[
+ŠˆHÜXÚX[TY™\ÜÈ
+MKŒMŒMKŒM
+H]ÛİY“\È\ÙHÈ™]šY]™H[œİ[˜ÙHY]Y]Kˆ[š]š]IÜÈ\™Ù]˜[Y]Ü˜^XÚ]H›ØÚÜÈ™\]Y\İÈÈ\ÈY™\ÜËˆŸ
+ŠœÚ[Q˜[ÙJŠˆ[ˆ]Û‰ÜÈİXœ›ØÙ\ÜØÈ\Ş[˜Ú[Ë˜Ü™X]WÜİXœ›ØÙ\Ü×Ù^XØ\Ú[™È[ˆ\™İ[Y[\İ[œİXYÙˆHÚ[İš[™Ëˆ™]™[ÈÚ[[š™Xİ[Û‹ˆ[ÛÛY\\œÈ\ÙH\Ëˆ

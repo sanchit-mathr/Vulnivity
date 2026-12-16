@@ -43,3 +43,14 @@ Read the job code in progress, then filter Activity around the same time. `PHASE
 Collect the revision, local time with timezone, screen, expected outcome, observed outcome, HTTP status, error code and request ID. Look for the matching request in `data/logs/vulnivity.log` or the configured log directory. For background work, correlate the job and activity timestamps separately.
 
 Share only a sanitized excerpt. Remove tokens, cookies, target names, personal paths and raw evidence. For PDF-specific errors use the [download decision table](REPORTS.md).
+
+## Logs, sessions and integrations
+
+| Symptom | Check | Next step |
+| --- | --- | --- |
+| Database health is degraded | Inspect both fields in `GET /api/v1/health` and `LOGS_DIR/vulnivity.log` | Verify the configured database path, permissions and launcher output before retrying. |
+| Requests return 401 | In the browser Network panel, check whether sign-in succeeded and whether the next protected request returns 401 | Sign in again. Check signing-key consistency after restart. Keep credentials and tokens out of captured logs. |
+| Progress freezes | Check the WebSocket close code and the persisted Progress and Activity views | Compare the job ID and timestamps before deciding whether work stopped. See [API](API.md). |
+| ZAP appears installed without readiness | Compare inventory and assessment diagnostic codes in Tools | Identify the relevant configuration or discovery code using [Scanner integrations](SCANNER_INTEGRATIONS.md). |
+| Evidence metadata exists but download fails | Check the evidence ID, HTTP status and configured evidence directory | Preserve the files and metadata. Compare the restored paths against the [storage guide](SECURITY_MODEL.md). |
+| PDF appears in the list but does not open | Inspect the download response and report ID | Follow the [PDF diagnostics](REPORTS.md) before regenerating. |

@@ -1,28 +1,19 @@
 # Vulnivity Implementation Plan
 
-## Local verification on dev2
+## Current implementation and verification
 
-The development phases below differ from the numbered steps in the scan orchestrator.
-Historical test totals refer to individual milestones. The current local suite covers
-267 backend tests and five frontend tests. Run the backend suite with
-`python -m pytest backend/tests -q` from the project root and run `npm test`
-and `npm run build` from `frontend`.
+| Area | Source evidence | Verification and limits |
+| --- | --- | --- |
+| Local application and persistence | [FastAPI lifespan](../backend/main.py), [database](DATABASE.md) | See the startup and test results in the [audit](../DOCUMENTATION_AUDIT.md). |
+| Assessment and scope | [Assessment routes](../backend/api/routes/assessments.py), [scope routes](../backend/api/routes/scope.py) | Implemented with [workflow tests](../backend/tests/integration/test_assessment_workflow.py). |
+| Progress and job accounting | [Progress routes](../backend/api/routes/progress.py), [orchestrator](../backend/core/orchestrator.py) | Implemented with [progress authentication](../backend/tests/integration/test_progress_auth.py) and [recovery accounting](../backend/tests/integration/test_recovery_accounting.py) tests. |
+| External execution | [Integrations](SCANNER_INTEGRATIONS.md) | Adapter and parsing code exists. Live execution and coverage are unverified in this audit. |
+| Findings, evidence and PDFs | [Finding routes](../backend/api/routes/findings.py), [reports](REPORTS.md) | Implemented with [Phase 5 API tests](../backend/tests/integration/test_phase5_api.py) and [PDF tests](../backend/tests/unit/test_pdf_generator.py). No browser verification in this audit. |
+| CVE intelligence | [CVE routes](../backend/api/routes/cve.py), [client and matching tests](../backend/tests/unit/test_cve_intelligence.py) | Partially complete. Treat candidate matches as leads requiring independent confirmation. |
 
-| Phase | Evidence and limits |
-| --- | --- |
-| 1 | Assessment lifecycle and API tests pass. Dashboard and routes compile. |
-| 2 | Scope, authorization, rate limiter and job tests pass. DNS fixtures isolate scope decisions. |
-| 3 | Adapter and mapping code exists. No live reconnaissance performed in this review. |
-| 4 | Configuration checks and adapter wiring exist. No live scanner verification performed. |
-| 5 | Manual creation, edits, retest state, notes and file management have API coverage. CVE candidates require manual review. |
-| 6 | Both PDF types pass generation, download, regeneration and original version checks. |
-| 7 | Local suite includes evidence path containment, file lifecycle and validation checks. |
+## Historical milestones
 
-The API tests use a test database and override login. Frontend API tests mock fetch.
-Draft, evidence and PDF persistence were verified in a browser after a local restart. Live execution remains unverified.
-Remote evidence capture is disabled because user-entered URLs were fetched without scope checks.
-
----
+The following phase checklists and test counts are historical project notes. They apply to their original milestones. The audit records the current checks and observed results.
 
 ## Phase 1: Foundation — Implemented
 Backend, database models, FastAPI routes, React scaffold, dashboard, assessment CRUD.

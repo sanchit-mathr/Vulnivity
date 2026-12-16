@@ -47,3 +47,12 @@ Filter Activity by time and event type. Clear the finding filter when investigat
 ## 4. Compare and deliver
 
 Compare the older record with the newer one only after checking scope, profile and coverage. If a finding disappears alongside a skipped phase, record the gap and keep the retest unresolved. Finish with the [PDF review checklist](REPORTS.md).
+
+## Sign in and navigate
+
+Sign in after [local startup](INSTALLATION.md). The Dashboard summarizes saved
+records. Use Assessments for an individual record, Findings for observation
+review, Reports for exports, Tools for inventory and Settings for supported
+local defaults. Check the assessment detail page for the saved authorization
+state and current job controls. If you are reviewing an existing record,
+progress and activity are available without starting new work.

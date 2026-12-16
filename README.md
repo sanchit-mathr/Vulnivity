@@ -1,8 +1,8 @@
 # Vulnivity
 
-Vulnivity is a local web application for reviewing security assessments. It keeps scope, job history, findings, evidence and PDF reports together so a reviewer can trace a conclusion back to the work that supports it.
+Vulnivity is a local-first web application security assessment workspace for penetration testers and security reviewers. It keeps scope, job history, findings, evidence and PDF reports together so a reviewer can trace a conclusion back to the work that supports it.
 
-**Development status** — External tool coverage remains unverified. An assessment can have saved findings and still fail because a phase was skipped. A healthy dashboard only establishes that the application is available.
+**Development status** — External tool coverage remains unverified. An assessment can retain findings from earlier work even when later operations are skipped or fail. A healthy dashboard only establishes that the application is available.
 
 ## Start on Windows
 
@@ -40,3 +40,14 @@ For a first look, try the [local demonstration](docs/LOCAL_DEMO.md) using dispos
 | Make and verify changes | [Developer guide](docs/DEVELOPER_GUIDE.md) · [Implementation history](docs/IMPLEMENTATION_PLAN.md) |
 
 Use only systems explicitly authorized for assessment. Keep the application on loopback and keep evidence, logs, credentials and reports out of source control. See [LICENSE](LICENSE) for distribution terms.
+
+## How the application fits together
+
+The React and TypeScript interface uses Vite to forward API and progress-stream
+traffic to FastAPI. The backend stores assessment records in SQLite through
+SQLAlchemy and Alembic, writes evidence files separately, and renders PDF
+reports with ReportLab. Local assessment jobs and optional external integrations
+have separate availability and outcome records.
+
+For the full guide map, see the [documentation index](docs/INDEX.md).
+For verification by feature, see [implementation status](docs/IMPLEMENTATION_PLAN.md).

@@ -28,3 +28,18 @@ Loopback controls inbound connections to the UI and API. Assessment traffic and 
 Stop the application, then capture the configured database directory, evidence and reports from the same point in time. Retain configuration privately. Restore into a separate environment with matching paths. Verify one inline note, one file attachment and an existing PDF. A working list view alone cannot establish that the associated files survived.
 
 A stored SHA-256 digest can reveal changed bytes. It cannot prove who created the file or protect against replacement of both the file and its database record. Preserve originals when investigating a mismatch.
+
+## Control boundaries
+
+| Control | Source and scope |
+| --- | --- |
+| Session | [Authentication](../backend/core/auth.py) issues an HS256 token with an eight-hour expiration and checks for the administrator subject. [App.tsx](../frontend/src/App.tsx) stores it in browser local storage. Sign-out clears local state. |
+| Authorization | [Router registration](../backend/main.py) applies bearer authentication to protected HTTP routers. [Progress](../backend/api/routes/progress.py) validates the first WebSocket frame separately. |
+| Scope and request validation | [Scope policy](../backend/core/scope_manager.py) and [target checks](../backend/core/target_validator.py) implement application-side checks. Treat these as specific software controls and keep the host environment isolated. |
+| Tool process handling | [Adapter base class](../backend/integrations/base_adapter.py) provides shared process execution and timeouts. Individual adapters have their own behavior. |
+| File handling | [Evidence routes](../backend/api/routes/evidence.py) check input and use the [evidence manager](../backend/core/evidence_manager.py) for storage. [Report downloads](../backend/api/routes/reports.py) check path containment and stored hashes when present. |
+| Network exposure | [FastAPI configuration](../backend/main.py) uses configured CORS origins and adds an in-process 300-request-per-60-second per-IP API limiter. The launcher and Vite enforce local addresses independently. |
+
+Treat credentials and browser session storage as sensitive. Use this release
+with a single local operator. The implementation exposes no separate user
+roles or documented shared-deployment security model.

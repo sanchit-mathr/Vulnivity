@@ -43,3 +43,21 @@ Check the exit status after each command. The frontend test script runs the API 
 | A review changes after export | Preserve the earlier version and verify the new PDF independently. |
 
 For a documentation change, check relative links, sample paths, route names, UI labels and the clean diff. For a release, record the exact revision, commands, failures, skips and untested workflows. Historical totals in the [implementation plan](IMPLEMENTATION_PLAN.md) are tied to earlier milestones.
+
+## Where changes belong
+
+| Change | Start here |
+| --- | --- |
+| Browser routes and authorization state | [App.tsx](../frontend/src/App.tsx) and [API client](../frontend/src/services/api.ts) |
+| HTTP contract | [Route modules](../backend/api/routes/) and [schemas](../backend/api/schemas/) |
+| Data shape | [Models](../backend/database/models.py) and [Alembic revisions](../backend/database/migrations/versions/) |
+| Job lifecycle and accounting | [Job manager](../backend/core/job_manager.py), [orchestrator](../backend/core/orchestrator.py) and [recovery](../backend/core/recovery.py) |
+| Evidence, report output and integrity | [Evidence manager](../backend/core/evidence_manager.py) and [reporting](../backend/reporting/) |
+| Runtime diagnostics | [FastAPI entry point](../backend/main.py) and [logging configuration](../backend/core/logging_config.py) |
+
+Use [installation](INSTALLATION.md) for the development environment. Test
+schema migrations with a disposable database and confirm that a fresh
+checkout and an upgrade path both work. Update clients and the [API
+reference](API.md) when route schemas change. For integration maintenance,
+use fixtures for parsing and explicit handling of missing tools or malformed
+output. Review the resulting job records before claiming increased coverage.

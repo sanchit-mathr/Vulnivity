@@ -30,3 +30,13 @@ Inspect the browser Network panel for the method, route, status and request ID. 
 Preserve the original on an integrity failure. Investigate the storage or restore history before generating a replacement. A new PDF cannot establish what the previous file contained.
 
 Review the entire document for confidential content before sharing. A classification label does not redact a PDF. See [diagnostics](TROUBLESHOOTING.md) for a safe incident summary.
+
+## Where the file comes from
+
+The [report generator](../backend/reporting/report_generator.py) reads saved
+assessment records, assigns the next version within the report type, renders
+a PDF and records the path and SHA-256 digest in SQLite. [Report
+routes](../backend/api/routes/reports.py) expose generation, metadata, download
+and regeneration separately. The PDF and its database row are separate backup
+items. Verify attachments through the finding record as well when preparing
+the complete assessment handoff.
