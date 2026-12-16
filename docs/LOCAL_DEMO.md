@@ -1,26 +1,18 @@
-# Local assessment review demonstration
+# Create a disposable review example
 
-Use an isolated database and a separate evidence and report directory. Start the backend and frontend using the installation guide. This walkthrough does not contact a target.
+This exercise writes local records and generates files. It requires no scan or external target. For an existing record, use the [read-only walkthrough](DEMO_WALKTHROUGH.md).
 
-1. Sign in and create a draft with the reserved URL `https://review.invalid/`. Exclude `/private`. Leave authorization unchecked. Check the profile and review panel before saving.
-2. Confirm that Start Scan is disabled. Try to exclude `/` and check that the app rejects a boundary that excludes its primary target.
-3. Edit the description, reload, and reopen the assessment from the dashboard. Check that its name, profile, authorization and exclusions agree.
-4. Use View Findings to record an informational observation from the review. Add a text note using only nonsensitive information. Check the note and its download.
-5. Open View Reports from the assessment. Generate both PDF types, download the technical report and regenerate it. Expand the history to compare version numbers.
-6. Return to Activity history. Select the evidence event to filter by type. Switch to warning, then info, and clear the filter.
-7. Sign out, restart the application with the same isolated storage, and verify persisted records after signing in again.
+## Prepare
 
-This demonstrates assessment record management and manual review. It does not verify live scanning, external tool coverage or release readiness.
+Use a fresh, disposable checkout with its own root `.env` and empty data directories. Verify that no shell overrides point to a real database or artifact directory. Complete [installation](INSTALLATION.md) and use normal startup. The temporary launcher check exits too early for this exercise.
 
-## Activity monitoring
+## Exercise and expected results
 
-Open the same draft in two tabs. Edit the description in one and verify the
-other receives one activity row and the changed overview. Filter by event
-type or severity. With several pages of history, stay on Older while another
-edit is saved. Return to latest when ready.
+1. Open **New Assessment**. Name it “Review rehearsal” and use `https://review.invalid/`. Add a path exclusion for `/private`. Check the review panel and leave authorization unchecked. Save the draft. Verify that starting work is blocked.
+2. Reopen the record from **Assessments**. Check that the target, profile and exclusion survived a refresh. If they differ, stop and record the discrepancy.
+3. Open **View Findings**. Create a manual informational observation called “Documentation rehearsal”. Describe it as synthetic data. Add a note saying “Reviewed the draft scope only.” Download the note and compare its contents.
+4. Leave the observation under investigation and the retest pending. Check review history. Clear filters and look at the wider activity list if a linked event is missing.
+5. Open **View Reports**. Generate the full technical report and executive summary. Open the downloaded technical PDF. It should not imply that any external checks ran. Regenerate the technical version and compare history.
+6. Stop the launcher, restart with the same disposable storage and sign in. Reopen the note and PDF. If the rows survive but files fail, check the configured directories.
 
-For an isolated restart check, use the same private SECRET_KEY before and
-after restart. Blank and example signing keys are replaced at process startup.
-Confirm that the console retains the last page during an outage and reconnects
-when service resumes. Review the new note source and SHA-256 under evidence,
-then expand PDF metadata in View Reports. Never use real credentials as test data.
+Record pass, fail or unverified for each step. This exercise demonstrates local persistence and review only. Keep synthetic findings out of actual assessment reports.

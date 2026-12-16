@@ -1,11 +1,15 @@
-# Read-only demonstration
+# Present a saved assessment without editing it
 
-Use a private copy of a previously authorized, sanitized assessment with known gaps. If no such record is available, stop the demonstration. Keep the original data and all credentials outside the demo directory.
+Prepare a sanitized copy of a previously authorized record with a known coverage gap, one reviewed finding and a previously generated PDF. Use a separate environment because normal application startup can update stale jobs. Open the record before sharing the screen.
 
-1. Open the saved run. Compare the parent status with each child phase.
-2. Filter activity around a result event. Compare the event time and the final state.
-3. Compare endpoint totals with saved rows. Point out any missing source attribution.
-4. Inspect an existing finding, linked evidence and review history without editing it.
-5. Compare the stored report with the activity history. Flag older reports that claim unsupported coverage.
+| Show | Ask the audience | Evidence to point out |
+| --- | --- | --- |
+| Assessment overview | What was in scope? | Saved target boundary, exclusions and profile |
+| Job details | Which work finished? | Final state, skipped or failed phase and reason |
+| Activity | When did that happen? | Job ID and timestamp of the relevant event |
+| Finding detail | What supports the conclusion? | Sanitized evidence, validation notes and independent retest status |
+| Previously downloaded PDF | What could the reader reasonably conclude? | Report version, coverage limitations and unresolved questions |
 
-If history is empty, clear time filters and check whether older events lack finding IDs. Do not infer success from missing data.
+Use filters only. Avoid saving edits, generating reports or starting jobs. Clear time and finding filters if history looks empty. If the record lacks evidence, call the claim unverified and move on. If no sanitized record exists, prepare the [disposable example](LOCAL_DEMO.md) before presenting.
+
+For a timed version, use the [three-minute script](TECHNICAL_DEMO_SCRIPT.md).

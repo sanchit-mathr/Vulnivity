@@ -1,115 +1,37 @@
-# Vulnivity Architecture
+# How Vulnivity stores and presents an assessment
 
-## Overview
+The browser reads several views of the same assessment. The job table describes execution, the activity log records events, and each PDF captures a particular version. They can legitimately show different information.
 
-Vulnivity is a locally hosted security assessment platform built with a layered architecture
-separating the UI, API, business logic, scanner integrations, and database.
+## Startup and request handling
 
-```
-Frontend (React + TypeScript)
-        |
-        | HTTP/JSON (proxied via Vite in dev)
-        |
-Backend API (FastAPI)
-        |
-        +-- API Routes (assessments, findings, scans, settings, tools, health)
-        |
-        +-- Core Services
-        |     +-- ScopeManager    (validates targets before every scan)
-        |     +-- ToolManager     (checks tool availability, safe subprocess)
-        |     +-- EventManager    (structured activity logs)
-        |     +-- JobManager      (background scan coordination) [Phase 2]
-        |     +-- Orchestrator    (coordinates assessment phases)  [Phase 2]
-        |
-        +-- Assessment Modules  [Phases 3-5]
-        |     +-- Reconnaissance (Subfinder, httpx, Nmap)
-        |     +-- Mapping        (Katana, endpoint discovery)
-        |     +-- VulnAssessment (ZAP, Nuclei, custom checks)
-        |     +-- CVEIntelligence (NVD, CISA KEV)
-        |     +-- ManualTesting
-        |
-        +-- Integrations (scanner adapters)   [Phases 3-4]
-        |     +-- ZapAdapter
-        |     +-- NucleiAdapter
-        |     +-- NmapAdapter
-        |     +-- SubfinderAdapter
-        |     +-- HttpxAdapter
-        |     +-- KatanaAdapter
-        |     +-- TestsslAdapter
-        |
-        +-- Reporting             [Phase 6]
-        |     +-- ReportGenerator
-        |     +-- PDFGenerator (ReportLab)
-        |
-        +-- Database
-              +-- SQLAlchemy async (aiosqlite)
-              +-- SQLite (local file)
-              +-- Repositories (AssessmentRepo, FindingRepo)
-```
+1. `start.ps1` locates the project interpreter and forwards the launcher switches to `scripts/start_local.py`. The launcher checks addresses and dependencies, starts the API, verifies database health, starts Vite and checks the proxied API and frontend module.
+2. `backend/main.py` configures the application, initializes storage and attempts stale-job recovery. Normal startup can change persisted state. The launcher’s isolated check redirects storage to temporary paths.
+3. React pages use `frontend/src/services/api.ts` for API calls. Vite forwards development traffic to FastAPI. The API mounts routers under `/api/v1`. Health and sign-in are public. Protected HTTP routes use the authentication dependency. The progress stream authenticates its first message separately.
+4. Request diagnostics associate a request ID with the HTTP exchange. A background job can outlive that request. Use assessment and job IDs to follow later activity.
 
-## Key Design Decisions
+## Which record answers which question?
 
-### Localhost only
-The backend binds to `127.0.0.1` by default. CORS is restricted to localhost origins.
-Assessment data never leaves the user's machine.
+| Record | Relationship | What it establishes |
+| --- | --- | --- |
+| Assessment | Parent of scope entries, jobs, findings and reports | Intended boundary, profile and overall state |
+| Scan job | Belongs to an assessment | Timing, status, error and recorded configuration snapshot |
+| Activity log | Belongs to an assessment, sometimes linked to a job or finding | What was recorded at a particular moment |
+| Finding | Belongs to an assessment | Review decisions and affected item |
+| Evidence | References a finding | Supporting note or file, with associated metadata |
+| Report | References an assessment | Report type, version, status and artifact metadata |
 
-### Scope validation is mandatory
-The `ScopeManager` validates every target before any external tool executes.
-Scanner adapters receive scope entries and cannot bypass the check.
+See `backend/database/models.py` for storage fields. The default SQLite database stores records. File-backed evidence and generated PDFs also depend on the configured directories.
 
-### No shell=True
-All subprocess calls use argument arrays. User input is never interpolated into shell strings.
-Execution timeouts are enforced on every subprocess.
+## Why progress and history differ
 
-### Separation of concerns
-- Route handlers delegate to repositories for database access.
-- Business logic lives in core services and assessment modules.
-- Scanner adapters parse tool output and normalize findings.
-- The orchestrator coordinates phases; individual modules do not call each other.
+`backend/api/routes/progress.py` assembles the assessment, job details, recent activity and live job-manager state. The recent event window is only a subset. Query activity for older entries. A restart can clear live execution while persisted events remain.
 
-### No AI
-No LLM, no ML, no AI API calls. All detection logic is deterministic.
+`backend/core/orchestrator.py` records phase outcomes. A handled skip can leave earlier work intact and produce a failed parent. `backend/core/event_manager.py` keeps unknown counts distinct from measured zeroes and exposes selected operation fields. A returned list without a recorded process exit leaves process completion unverified.
 
-## Database
+## From review to export
 
-SQLite via SQLAlchemy async. Tables:
-- `assessments` — primary assessment record
-- `scope_entries` — authorized targets for each assessment
-- `scan_jobs` — background execution records
-- `assets` — discovered hosts and domains
-- `endpoints` — discovered URLs and routes
-- `technologies` — detected software and versions
-- `findings` — normalized vulnerability records
-- `evidence` — file and text evidence linked to findings
-- `remediations` — remediation tracking per finding
-- `coverage_entries` — OWASP and other standard coverage tracking
-- `reports` — generated report metadata and versioning
-- `activity_logs` — structured assessment activity timeline
-- `app_settings` — key/value application configuration
+Finding and evidence routes record review changes. The reporting layer in `backend/reporting/report_data.py` assembles the report inputs. `pdf_generator.py` renders the document. The reports route separately checks readiness, path and any recorded digest on download.
 
-## Finding Lifecycle
+If a PDF and the UI disagree, first compare the assessment ID and generation time. Then inspect the saved job snapshot, the summary presented by progress and the data passed to the renderer. A report generated before a review edit can accurately describe an older state.
 
-```
-Scanner/Check Output
-        |
-        v
-Result Normalizer (parse + normalize to common finding format)
-        |
-        v
-Duplicate Detector (deduplicate by type + asset + endpoint + parameter)
-        |
-        v
-Finding (validation_status = "potential")
-        |
-        v
-Reviewer (validate / investigate / mark false positive)
-        |
-        v
-Finding (validation_status = "confirmed" / "false_positive" / etc.)
-        |
-        v
-Remediation tracking + retest
-        |
-        v
-PDF Report
-```
+See [API contracts](API.md) and [developer verification](DEVELOPER_GUIDE.md).
