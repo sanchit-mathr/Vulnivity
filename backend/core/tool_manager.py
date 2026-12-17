@@ -16,6 +16,7 @@ from backend.integrations.httpx_adapter import HttpxAdapter
 from backend.integrations.nmap_adapter import NmapAdapter
 from backend.integrations.katana_adapter import KatanaAdapter
 from backend.integrations.nuclei_adapter import NucleiAdapter
+from backend.integrations.testssl_adapter import TestSSLAdapter
 from backend.integrations.zap_adapter import ZapAdapter
 
 logger = logging.getLogger("Vulnivity.core.tool_manager")
@@ -89,11 +90,11 @@ _TOOL_REGISTRY: list[dict] = [
         "executable_setting": "testssl_executable",
         "fallback_names": ["testssl.sh", "testssl"],
         "version_args": ["--version"],
-        "platform_notes": "Requires bash. On Windows, use WSL2.",
+        "platform_notes": "Optional on Windows (requires Git Bash or WSL2); native Python TLS checks run automatically when unavailable.",
     },
 ]
 
-# Adapter instances for the 6 primary tools
+# Adapter instances for all 7 integrated tools
 _ADAPTER_MAP: dict[str, object] = {
     "subfinder": SubfinderAdapter(),
     "httpx": HttpxAdapter(),
@@ -101,6 +102,7 @@ _ADAPTER_MAP: dict[str, object] = {
     "katana": KatanaAdapter(),
     "nuclei": NucleiAdapter(),
     "zap": ZapAdapter(),
+    "testssl": TestSSLAdapter(),
 }
 
 

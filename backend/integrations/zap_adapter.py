@@ -23,7 +23,7 @@ from pathlib import Path
 import re
 import subprocess
 import time
-from typing import Any
+from typing import Any, Callable
 
 import requests
 
@@ -43,12 +43,14 @@ def _get_config():
 
 class ZapAdapter(BaseScannerAdapter):
     EXECUTABLE_NAMES = ["zap", "zaproxy"]
-    DEFAULT_TIMEOUT = 300
+    DEFAULT_TIMEOUT: int | None = None
     PLATFORM_NOTES = "Install OWASP ZAP from https://www.zaproxy.org/download/"
 
     def __init__(self, executable_override: str = "") -> None:
         super().__init__(executable_override)
         self._zap_process: subprocess.Popen | None = None
+        self._started_by_us: bool = False
+        self._cancel_check: Callable[[], bool] | None = None
 
     # ------------------------------------------------------------------
     # Properties resolved from config
@@ -100,8 +102,8 @@ class ZapAdapter(BaseScannerAdapter):
     # ------------------------------------------------------------------
 
     def _resolve_executable(self) -> str | None:
-        """Resolve ZAP exe: explicit override → config ZAP_PATH → PATH."""
-        exe = self._zap_exe
+        """Resolve ZAP exe: explicit override → config → PATH → standard Windows install dir."""
+        exe = self._zap_exe.strip().strip('"')
         if exe and os.path.isfile(exe):
             return exe
         import shutil
@@ -109,6 +111,12 @@ class ZapAdapter(BaseScannerAdapter):
             found = shutil.which(name)
             if found:
                 return found
+        if os.name == "nt":
+            pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+            for candidate_name in ("zap.bat", "ZAP.exe"):
+                candidate = os.path.join(pf, "ZAP", "Zed Attack Proxy", candidate_name)
+                if os.path.isfile(candidate):
+                    return candidate
         return None
 
     # ------------------------------------------------------------------
@@ -316,13 +324,15 @@ class ZapAdapter(BaseScannerAdapter):
         except Exception:
             return False
 
-    def start_daemon(self, timeout: int = 60) -> None:
+    def start_daemon(self, timeout: int = 120) -> None:
         """
         Launch ZAP in daemon mode as a subprocess.
         Waits until the REST API responds on the configured port.
         Raises RuntimeError if ZAP does not start within timeout seconds.
         No shell=True.
         """
+        import shutil
+
         conflict = self.endpoint_conflict()
         if conflict:
             raise RuntimeError(conflict)
@@ -330,32 +340,109 @@ class ZapAdapter(BaseScannerAdapter):
         if exe is None:
             raise RuntimeError(f"ZAP executable not found: {self._zap_exe}")
 
-        cmd = [
-            exe,
+        # On Windows, zap.bat passes %* unquoted to java, breaking paths with spaces.
+        # Prefer invoking `java -jar zap-*.jar` directly when present; otherwise use zap.bat.
+        launch_path = Path(exe)
+        if os.name == "nt" and launch_path.name.lower() == "zap.exe":
+            sibling_bat = launch_path.with_name("zap.bat")
+            if sibling_bat.is_file():
+                launch_path = sibling_bat
+
+        zap_jars = sorted(launch_path.parent.glob("zap-*.jar"))
+        java_exe = shutil.which("java")
+        if zap_jars and java_exe:
+            base_cmd = [java_exe, "-Xmx512m", "-jar", zap_jars[-1].name]
+        else:
+            base_cmd = [str(launch_path)]
+
+        cmd = base_cmd + [
             "-daemon",
+            "-silent",
             "-port", str(self._api_port),
-            "-config", f"api.key={self._api_key}",
             "-config", "api.addrs.addr.name=127.0.0.1",
             "-config", "api.addrs.addr.regex=false",
         ]
+        if self._api_key:
+            cmd.extend(["-config", f"api.key={self._api_key}"])
+        else:
+            cmd.extend(["-config", "api.disablekey=true"])
+
+        cfg = _get_config()
+        stdout_target: Any = subprocess.DEVNULL
+        log_fh = None
+        if cfg and getattr(cfg, "temp_dir", None):
+            zap_dir = Path(cfg.temp_dir) / "zap_daemon"
+            zap_dir.mkdir(parents=True, exist_ok=True)
+            cmd.extend(["-dir", str(zap_dir)])
+            try:
+                log_fh = (zap_dir / "zap_daemon.log").open("w", encoding="utf-8")
+                stdout_target = log_fh
+            except OSError:
+                stdout_target = subprocess.DEVNULL
+
         logger.info("[zap] Starting ZAP daemon on port %d", self._api_port)
         self._zap_process = subprocess.Popen(
             cmd,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            cwd=str(launch_path.parent),
+            stdin=subprocess.DEVNULL,
+            stdout=stdout_target,
+            stderr=subprocess.STDOUT if log_fh is not None else subprocess.DEVNULL,
         )
+        if log_fh is not None:
+            log_fh.close()
+        self._started_by_us = True
 
         deadline = time.time() + timeout
         while time.time() < deadline:
             if self.connect():
                 logger.info("[zap] ZAP daemon is ready on port %d", self._api_port)
                 return
+            rc = self._zap_process.poll()
+            if rc is not None:
+                self._started_by_us = False
+                raise RuntimeError(
+                    f"ZAP daemon exited prematurely with code {rc} on port {self._api_port}"
+                )
             time.sleep(2)
 
-        self._zap_process.terminate()
+        self.stop_daemon()
         raise RuntimeError(
             f"ZAP daemon did not become ready within {timeout}s on port {self._api_port}"
         )
+
+    def stop_daemon(self) -> None:
+        """Stop ZAP daemon if started by this adapter instance."""
+        if not self._started_by_us:
+            return
+        try:
+            if not self.endpoint_conflict():
+                requests.get(
+                    f"{self._base_url}/JSON/core/action/shutdown/",
+                    params={"apikey": self._api_key},
+                    timeout=5,
+                )
+        except Exception:
+            pass
+        proc = self._zap_process
+        if proc is not None and proc.poll() is None:
+            try:
+                if os.name == "nt":
+                    subprocess.run(
+                        ["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                        stdin=subprocess.DEVNULL,
+                        capture_output=True,
+                        timeout=10,
+                    )
+                else:
+                    proc.terminate()
+                    proc.wait(timeout=10)
+            except Exception:
+                try:
+                    proc.kill()
+                except Exception:
+                    pass
+        self._zap_process = None
+        self._started_by_us = False
 
     def ensure_running(self) -> None:
         """Connect to running ZAP, or start daemon if not reachable."""
@@ -366,36 +453,56 @@ class ZapAdapter(BaseScannerAdapter):
     # Context management
     # ------------------------------------------------------------------
 
-    def configure_context(self, target_url: str) -> str:
+    def configure_context(
+        self,
+        target_url: str,
+        excluded_patterns: list[str] | None = None,
+    ) -> str:
         """
-        Create a ZAP context, include target_url in its scope.
+        Create a ZAP context, include target_url in its scope, and apply exclusions.
         Returns the context_id string.
         """
-        # Create context
+        from urllib.parse import urlparse
+
+        context_name = f"vulnivity_{int(time.time() * 1000)}"
         resp = requests.get(
             f"{self._base_url}/JSON/context/action/newContext/",
-            params={"apikey": self._api_key, "contextName": f"vulnivity_{int(time.time())}"},
+            params={"apikey": self._api_key, "contextName": context_name},
             timeout=10,
         )
         resp.raise_for_status()
         context_id = str(resp.json().get("contextId", "1"))
 
-        # Include target in context scope (wildcard pattern)
-        from urllib.parse import urlparse
         parsed = urlparse(target_url)
-        pattern = f"{parsed.scheme}://{parsed.netloc}.*"
-        requests.get(
+        escaped_netloc = re.escape(parsed.netloc)
+        pattern = f"{parsed.scheme}://{escaped_netloc}.*"
+        inc_resp = requests.get(
             f"{self._base_url}/JSON/context/action/includeInContext/",
-            params={"apikey": self._api_key, "contextName": f"vulnivity_{int(time.time()) - 1}", "regex": pattern},
+            params={"apikey": self._api_key, "contextName": context_name, "regex": pattern},
             timeout=10,
         )
+        inc_resp.raise_for_status()
+
+        for excl in excluded_patterns or []:
+            requests.get(
+                f"{self._base_url}/JSON/context/action/excludeFromContext/",
+                params={"apikey": self._api_key, "contextName": context_name, "regex": excl},
+                timeout=10,
+            )
         return context_id
 
     # ------------------------------------------------------------------
     # Scanning
     # ------------------------------------------------------------------
 
-    def run_passive_scan(self, target_url: str) -> list[dict[str, Any]]:
+    def run_passive_scan(
+        self,
+        target_url: str,
+        *,
+        spider_timeout: int | None = None,
+        passive_timeout: int | None = None,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> list[dict[str, Any]]:
         """
         Spider the target (traditional spider), wait for completion,
         wait for passive scan queue to drain, return normalized alert dicts.
@@ -410,14 +517,24 @@ class ZapAdapter(BaseScannerAdapter):
         scan_id = str(resp.json().get("scan", "0"))
 
         # Wait for spider to complete
-        self._wait_for_spider(scan_id)
+        effective_cancel = cancel_check or self._cancel_check
+        self._wait_for_spider(scan_id, timeout=spider_timeout, cancel_check=effective_cancel)
+        if effective_cancel and effective_cancel():
+            return []
 
         # Wait for passive scan queue to drain
-        self._wait_for_passive_scan()
+        self._wait_for_passive_scan(timeout=passive_timeout, cancel_check=effective_cancel)
 
         return self.get_alerts(target_url)
 
-    def run_active_scan(self, target_url: str, context_id: str) -> list[dict[str, Any]]:
+    def run_active_scan(
+        self,
+        target_url: str,
+        context_id: str,
+        *,
+        timeout: int | None = None,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> list[dict[str, Any]]:
         """
         Run ZAP active scan. Only call this when explicitly requested.
         Returns normalized alert dicts.
@@ -435,7 +552,10 @@ class ZapAdapter(BaseScannerAdapter):
         resp.raise_for_status()
         scan_id = str(resp.json().get("scan", "0"))
 
-        self._wait_for_active_scan(scan_id)
+        effective_cancel = cancel_check or self._cancel_check
+        self._wait_for_active_scan(scan_id, timeout=timeout, cancel_check=effective_cancel)
+        if effective_cancel and effective_cancel():
+            return []
         return self.get_alerts(target_url)
 
     def get_alerts(self, target_url: str) -> list[dict[str, Any]]:
@@ -450,70 +570,150 @@ class ZapAdapter(BaseScannerAdapter):
         )
         resp.raise_for_status()
         raw_alerts = resp.json().get("alerts", [])
-        return [self._normalize_alert(a) for a in raw_alerts]
+        normalized = []
+        for raw in raw_alerts:
+            item = self._normalize_alert(raw)
+            msg_id = raw.get("messageId")
+            if msg_id:
+                http_ctx = self._fetch_message(str(msg_id))
+                if http_ctx:
+                    item.update(http_ctx)
+            normalized.append(item)
+        return normalized
+
+    def _fetch_message(self, message_id: str) -> dict[str, str]:
+        """Best-effort retrieval of HTTP request/response for a ZAP alert messageId."""
+        try:
+            resp = requests.get(
+                f"{self._base_url}/JSON/core/view/message/",
+                params={"apikey": self._api_key, "id": message_id},
+                timeout=10,
+            )
+            if not resp.ok:
+                return {}
+            msg = resp.json().get("message") or {}
+            req = (msg.get("requestHeader") or "") + (msg.get("requestBody") or "")
+            res = (msg.get("responseHeader") or "") + (msg.get("responseBody") or "")
+            out: dict[str, str] = {}
+            if req.strip():
+                out["http_request"] = req[:8192]
+            if res.strip():
+                out["http_response"] = res[:8192]
+            return out
+        except Exception:
+            return {}
 
     # ------------------------------------------------------------------
     # Private helpers
     # ------------------------------------------------------------------
 
-    def _wait_for_spider(self, scan_id: str, timeout: int = 300) -> None:
-        deadline = time.time() + timeout
-        while time.time() < deadline:
+    def _poll_until_complete(
+        self,
+        *,
+        label: str,
+        endpoint: str,
+        params: dict[str, str],
+        is_done: Callable[[dict[str, Any]], bool],
+        poll_interval: int,
+        timeout: int | None = None,
+        cancel_check: Callable[[], bool] | None = None,
+        stop_endpoint: str | None = None,
+    ) -> None:
+        """Poll a ZAP status endpoint until complete, cancelled, or optional timeout."""
+        effective_cancel = cancel_check or self._cancel_check
+        deadline = time.time() + timeout if (timeout is not None and timeout > 0) else None
+        while deadline is None or time.time() < deadline:
+            if effective_cancel and effective_cancel():
+                if stop_endpoint:
+                    try:
+                        requests.get(
+                            f"{self._base_url}{stop_endpoint}",
+                            params=params,
+                            timeout=5,
+                        )
+                    except Exception:
+                        pass
+                logger.info("[zap] %s cancelled", label)
+                return
             resp = requests.get(
-                f"{self._base_url}/JSON/spider/view/status/",
-                params={"apikey": self._api_key, "scanId": scan_id},
+                f"{self._base_url}{endpoint}",
+                params=params,
                 timeout=10,
             )
-            if resp.ok:
-                status = int(resp.json().get("status", 0))
-                if status >= 100:
-                    return
-            time.sleep(3)
-        logger.warning("[zap] Spider scan %s did not complete within %ds", scan_id, timeout)
+            if resp.ok and is_done(resp.json()):
+                return
+            time.sleep(poll_interval)
+        logger.warning("[zap] %s did not complete within %ds", label, timeout)
 
-    def _wait_for_passive_scan(self, timeout: int = 180) -> None:
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            resp = requests.get(
-                f"{self._base_url}/JSON/pscan/view/recordsToScan/",
-                params={"apikey": self._api_key},
-                timeout=10,
-            )
-            if resp.ok:
-                remaining = int(resp.json().get("recordsToScan", 1))
-                if remaining == 0:
-                    return
-            time.sleep(3)
-        logger.warning("[zap] Passive scan queue did not drain within %ds", timeout)
+    def _wait_for_spider(
+        self,
+        scan_id: str,
+        timeout: int | None = None,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> None:
+        self._poll_until_complete(
+            label=f"Spider scan {scan_id}",
+            endpoint="/JSON/spider/view/status/",
+            params={"apikey": self._api_key, "scanId": scan_id},
+            is_done=lambda data: int(data.get("status", 0)) >= 100,
+            poll_interval=3,
+            timeout=timeout,
+            cancel_check=cancel_check,
+            stop_endpoint="/JSON/spider/action/stop/",
+        )
 
-    def _wait_for_active_scan(self, scan_id: str, timeout: int = 600) -> None:
-        deadline = time.time() + timeout
-        while time.time() < deadline:
-            resp = requests.get(
-                f"{self._base_url}/JSON/ascan/view/status/",
-                params={"apikey": self._api_key, "scanId": scan_id},
-                timeout=10,
-            )
-            if resp.ok:
-                status = int(resp.json().get("status", 0))
-                if status >= 100:
-                    return
-            time.sleep(5)
-        logger.warning("[zap] Active scan %s did not complete within %ds", scan_id, timeout)
+    def _wait_for_passive_scan(
+        self,
+        timeout: int | None = None,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> None:
+        self._poll_until_complete(
+            label="Passive scan queue",
+            endpoint="/JSON/pscan/view/recordsToScan/",
+            params={"apikey": self._api_key},
+            is_done=lambda data: int(data.get("recordsToScan", 1)) == 0,
+            poll_interval=3,
+            timeout=timeout,
+            cancel_check=cancel_check,
+        )
+
+    def _wait_for_active_scan(
+        self,
+        scan_id: str,
+        timeout: int | None = None,
+        cancel_check: Callable[[], bool] | None = None,
+    ) -> None:
+        self._poll_until_complete(
+            label=f"Active scan {scan_id}",
+            endpoint="/JSON/ascan/view/status/",
+            params={"apikey": self._api_key, "scanId": scan_id},
+            is_done=lambda data: int(data.get("status", 0)) >= 100,
+            poll_interval=5,
+            timeout=timeout,
+            cancel_check=cancel_check,
+            stop_endpoint="/JSON/ascan/action/stop/",
+        )
 
     @staticmethod
     def _normalize_alert(alert: dict[str, Any]) -> dict[str, Any]:
         """Map a raw ZAP alert dict to Vulnivity's normalized format."""
+        raw_ref = alert.get("reference") or ""
+        refs = [r.strip() for r in str(raw_ref).splitlines() if r.strip().startswith("http")]
         return {
             "alert_name": alert.get("alert") or alert.get("name", ""),
             "risk": alert.get("risk", "Informational"),
             "confidence": alert.get("confidence", "Low"),
             "url": alert.get("url", ""),
+            "param": alert.get("param", ""),
+            "attack": alert.get("attack", ""),
+            "method": alert.get("method", ""),
             "description": alert.get("description", ""),
             "evidence": alert.get("evidence", ""),
             "solution": alert.get("solution", ""),
             "cwe_id": alert.get("cweid") or alert.get("cweId") or "",
             "wasc_id": alert.get("wascid") or alert.get("wascId") or "",
+            "references": refs,
+            "message_id": alert.get("messageId"),
             "observation": True,  # ZAP findings are observations, not confirmed vulnerabilities
             "discovery_source": "zap",
         }

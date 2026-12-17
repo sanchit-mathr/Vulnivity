@@ -77,7 +77,7 @@ def _find_gitbash_testssl() -> str | None:
 
 class TestSSLAdapter(BaseScannerAdapter):
     EXECUTABLE_NAMES = ["testssl.sh", "testssl"]
-    DEFAULT_TIMEOUT = 300
+    DEFAULT_TIMEOUT: int | None = None
     PLATFORM_NOTES = (
         "Install testssl.sh from https://testssl.sh/ or via WSL2 on Windows. "
         "Set TESTSSL_PATH in .env for a custom path."
@@ -143,7 +143,9 @@ class TestSSLAdapter(BaseScannerAdapter):
         # Build a probe command
         cmd = self._build_probe_command(exe)
         try:
-            probe = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
+            probe = subprocess.run(
+                cmd, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=15
+            )
             combined = probe.stdout + probe.stderr
             if "testssl" in combined.lower() or probe.returncode in (0, 1, 2):
                 version = next(
@@ -299,25 +301,14 @@ class TestSSLAdapter(BaseScannerAdapter):
     # Convenience scan method
     # ------------------------------------------------------------------
 
-    async def scan(
+    async def scan_with_result(
         self,
         target: str,
         checks: list[str] | None = None,
         timeout: int | None = None,
         assessment_id: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """
-        Run testssl.sh against target.
-
-        Args:
-            target: Hostname or URL (testssl.sh accepts both).
-            checks: Optional list of check flags (e.g. ["--protocols", "--ciphers"]).
-            timeout: Override default timeout.
-            assessment_id: For rate limiting.
-
-        Returns:
-            List of normalized finding dicts.
-        """
+    ) -> tuple[list[dict[str, Any]], ExecutionResult]:
+        """Run testssl.sh against target and return (normalized_findings, ExecutionResult)."""
         with tempfile.NamedTemporaryFile(suffix=".json", delete=False) as tmp:
             json_outfile = tmp.name
 
@@ -328,14 +319,32 @@ class TestSSLAdapter(BaseScannerAdapter):
             config["assessment_id"] = assessment_id
 
         try:
+            avail = self.check_availability()
             result = await self.execute(target, config=config, timeout=timeout)
+            if not result.tool_version and avail.version:
+                result.tool_version = avail.version
             parsed = self.parse_json_file(json_outfile)
             if not parsed:
-                # Fall back to stdout
                 parsed = self.parse_output(result)
-            return self.normalize_findings(parsed)
+            return self.normalize_findings(parsed), result
         finally:
             try:
                 os.unlink(json_outfile)
             except OSError:
                 pass
+
+    async def scan(
+        self,
+        target: str,
+        checks: list[str] | None = None,
+        timeout: int | None = None,
+        assessment_id: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Run testssl.sh against target and return normalized finding dicts."""
+        findings, _ = await self.scan_with_result(
+            target,
+            checks=checks,
+            timeout=timeout,
+            assessment_id=assessment_id,
+        )
+        return findings

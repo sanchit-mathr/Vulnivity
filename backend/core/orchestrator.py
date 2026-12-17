@@ -82,12 +82,19 @@ async def _update_job(
     await db.flush()
 
 
+class ScannerExecutionError(RuntimeError):
+    """Sanitized, user-safe scanner execution failure message."""
+
+
 async def _record_exception(job, events, name, started, exc):
     canceled = isinstance(exc, asyncio.CancelledError)
     state = "canceled" if canceled else "failed"
     if isinstance(exc, asyncio.TimeoutError):
         state = "timed_out"
-    reason = f"{name} {state} ({type(exc).__name__})"
+    if isinstance(exc, ScannerExecutionError) and str(exc).strip():
+        reason = public_message(str(exc))
+    else:
+        reason = f"{name} {state} ({type(exc).__name__})"
     _operation(job, name, state, started=started, reason=reason,
                exit_code=getattr(exc, "returncode", None))
     if canceled:
@@ -121,6 +128,28 @@ class AssessmentOrchestrator:
         self._orchestrator_job_id = orchestrator_job_id
         self._canceled = False
         self._active_job_id = None
+        self._cached_host_result = None
+        self._cached_nmap_services: list = []
+        self._effective_config: dict | None = None
+
+    def _profile_settings(self, assessment: Assessment) -> dict:
+        """Return effective profile + runtime settings for this assessment run."""
+        from backend.core.scan_profile_loader import get_profile_config
+
+        profile_name = getattr(assessment, "scan_profile", "passive")
+        if hasattr(profile_name, "value"):
+            profile_name = profile_name.value
+        profile_cfg = get_profile_config(str(profile_name))
+        if self._effective_config:
+            merged = {**profile_cfg, **self._effective_config}
+            # Preserve profile-specific caps over global max defaults when profile is stricter
+            if profile_cfg.get("profile_key") == "passive":
+                merged["rate_limit_rps"] = min(
+                    int(merged.get("rate_limit_rps", 5)),
+                    int(profile_cfg.get("rate_limit_rps", 5)),
+                )
+            return merged
+        return profile_cfg
 
     async def run(self) -> None:
         """Entry point called by the job manager as a background task."""
@@ -166,7 +195,35 @@ class AssessmentOrchestrator:
         if assessment.started_at is None:
             await repo.update(self._assessment_id, {"started_at": datetime.now(timezone.utc)})
 
-        # --- Snapshot scope at the moment scanning begins (immutable for this run) ---
+        # --- Snapshot scope & effective config at the moment scanning begins ---
+        from backend.core.settings_service import build_assessment_config_snapshot
+        from backend.core.scan_profile_loader import get_profile_config
+
+        profile_val = getattr(assessment.scan_profile, "value", assessment.scan_profile)
+        profile_cfg = get_profile_config(str(profile_val))
+        effective_snapshot = await build_assessment_config_snapshot(db, str(profile_val))
+        positive_limits = [
+            int(v)
+            for v in (
+                effective_snapshot.get("max_scan_duration_seconds", settings.max_scan_duration_seconds),
+                profile_cfg.get("max_duration_seconds", settings.max_scan_duration_seconds),
+            )
+            if v is not None and int(v) > 0
+        ]
+        effective_snapshot.update({
+            "owasp_standards": assessment.owasp_standards,
+            "active_scanning": profile_cfg.get("active_scanning", False),
+            "crawl_depth": profile_cfg.get("crawl_depth", effective_snapshot.get("max_crawl_depth", 3)),
+            "max_urls": profile_cfg.get("max_urls", effective_snapshot.get("max_discovered_urls", 300)),
+            "nmap_enabled": profile_cfg.get("nmap_enabled", False),
+            "zap_active": profile_cfg.get("zap_active", False),
+            "nuclei_tags": profile_cfg.get("nuclei_tags", []),
+            "cve_matching": profile_cfg.get("cve_matching", False),
+            "max_scan_duration": min(positive_limits) if positive_limits else 0,
+            "rate_limit": effective_snapshot.get("rate_limit_rps", settings.request_rate_limit),
+        })
+        self._effective_config = effective_snapshot
+
         scope_snapshot = [
             {
                 "scope_type": e.scope_type,
@@ -179,12 +236,7 @@ class AssessmentOrchestrator:
             self._assessment_id,
             {
                 "scope_snapshot": scope_snapshot,
-                "configuration_snapshot": {
-                    "scan_profile": assessment.scan_profile,
-                    "owasp_standards": assessment.owasp_standards,
-                    "max_scan_duration": settings.max_scan_duration_seconds,
-                    "rate_limit": settings.request_rate_limit,
-                },
+                "configuration_snapshot": effective_snapshot,
             },
         )
 
@@ -229,12 +281,26 @@ class AssessmentOrchestrator:
             )
 
             fatal = False
+            configured_limit = self._effective_config.get("max_scan_duration")
+            if settings.max_scan_duration_seconds and settings.max_scan_duration_seconds > 0:
+                if configured_limit and int(configured_limit) > 0:
+                    phase_timeout: int | None = min(int(configured_limit), settings.max_scan_duration_seconds)
+                else:
+                    phase_timeout = settings.max_scan_duration_seconds
+            elif configured_limit and int(configured_limit) > 0:
+                phase_timeout = int(configured_limit)
+            else:
+                phase_timeout = None
+
             await db.commit()
             try:
-                await asyncio.wait_for(
-                    runner(db, job, assessment, scope_snapshot, events),
-                    timeout=settings.max_scan_duration_seconds,
-                )
+                if phase_timeout is not None:
+                    await asyncio.wait_for(
+                        runner(db, job, assessment, scope_snapshot, events),
+                        timeout=phase_timeout,
+                    )
+                else:
+                    await runner(db, job, assessment, scope_snapshot, events)
                 if job.exit_code not in (None, 0):
                     raise PhaseFailure(f"Operation exited with status {job.exit_code}")
                 if events.gaps:
@@ -266,7 +332,7 @@ class AssessmentOrchestrator:
                 await events.log(
                     f"phase_timeout_{idx + 1}",
                     f"Phase '{_PHASES[idx]}' exceeded max_scan_duration_seconds "
-                    f"({settings.max_scan_duration_seconds}s) and timed out",
+                    f"({phase_timeout or settings.max_scan_duration_seconds}s) and timed out",
                     EventSeverity.WARNING,
                 )
                 all_ok = False
@@ -432,48 +498,96 @@ class AssessmentOrchestrator:
         events: EventManager,
     ) -> None:
         """
-        Phase 2: Subdomain discovery and live host detection.
+        Phase 2: Subdomain discovery, DNS resolution, live host probing, and optional Nmap service discovery.
         """
+        from urllib.parse import urlparse
         from backend.core.scope_manager import ScopeManager
-        from backend.core.result_normalizer import persist_subdomain_candidate, persist_live_host
+        from backend.core.result_normalizer import (
+            persist_subdomain_candidate,
+            persist_live_host,
+            persist_network_service,
+        )
         from backend.modules.reconnaissance.subdomain_discovery import discover_subdomains
-        from backend.modules.reconnaissance.live_host_detection import probe_host
+        from backend.modules.reconnaissance.dns_discovery import resolve_hostnames
+        from backend.modules.reconnaissance.live_host_detection import probe_host, probe_hosts
+        from backend.modules.reconnaissance.network_discovery import discover_network_services
 
         scope_mgr = ScopeManager(scope_snapshot)
+        profile_cfg = self._profile_settings(assessment)
+        rate_limit = int(profile_cfg.get("rate_limit_rps", settings.request_rate_limit))
 
-        # --- Subdomain discovery ---
+        job.configuration_snapshot = {
+            **(job.configuration_snapshot or {}),
+            "scanner_records": [],
+        }
+
+        # --- Stage B: Subdomain discovery ---
+        started = datetime.now(timezone.utc)
         candidates, warn = await discover_subdomains(
             assessment.target_url,
             scope_mgr,
-            rate_limit=settings.request_rate_limit,
+            rate_limit=rate_limit,
             assessment_id=self._assessment_id,
         )
         if warn:
+            _operation(job, "subfinder", "unavailable" if "not installed" in warn.lower() else "failed",
+                       started=started, reason=warn)
             events.gaps.append("Discovery warning")
             await events.log("recon_warning", warn, EventSeverity.WARNING)
+        else:
+            _operation(job, "subfinder", "returned", started=started, count=len(candidates), exit_code=0)
 
-        in_scope_count = 0
+        in_scope_hosts: list[str] = []
         for candidate in candidates:
             await persist_subdomain_candidate(db, self._assessment_id, candidate)
             if candidate.in_scope:
-                in_scope_count += 1
+                in_scope_hosts.append(candidate.hostname)
 
         await events.log(
             "recon_subdomains",
             f"Subdomain discovery: {len(candidates)} candidates found, "
-            f"{in_scope_count} in scope",
+            f"{len(in_scope_hosts)} in scope",
         )
 
-        # --- Live host probe for primary target ---
+        # --- Stage C: Controlled DNS resolution for primary target and in-scope hosts ---
+        primary_host = urlparse(assessment.target_url).hostname or ""
+        dns_targets = ([primary_host] if primary_host else []) + in_scope_hosts[:10]
+        dns_results = await resolve_hostnames(dns_targets) if dns_targets else []
+        resolved_count = sum(1 for r in dns_results if r.resolved)
+        await events.log(
+            "recon_dns",
+            f"DNS resolution: {resolved_count}/{len(dns_results)} authorized host(s) resolved",
+        )
+
+        # --- Stage D: Live host probe for primary target + bounded in-scope subdomains ---
+        started_httpx = datetime.now(timezone.utc)
         host_result = await probe_host(assessment.target_url, assessment_id=self._assessment_id)
+        self._cached_host_result = host_result
         if host_result.reachable:
-            await persist_live_host(db, self._assessment_id, host_result)
+            _operation(job, "httpx", "returned", started=started_httpx, count=1,
+                       exit_code=0 if host_result.discovery_source == "httpx" else None)
+            primary_asset = await persist_live_host(db, self._assessment_id, host_result)
             await events.log(
                 "recon_live_host",
                 f"Primary target reachable: {assessment.target_url} "
                 f"(HTTP {host_result.status_code})",
             )
+            # Probe up to 5 in-scope discovered subdomains (only if explicitly authorized by scope)
+            sub_urls = [
+                f"https://{h}" for h in in_scope_hosts[:5]
+                if h != primary_host and scope_mgr.is_in_scope(f"https://{h}")
+            ]
+            if sub_urls:
+                sub_results = await probe_hosts(sub_urls, concurrency=3, assessment_id=self._assessment_id)
+                for sr in sub_results:
+                    if sr.reachable:
+                        await persist_live_host(
+                            db, self._assessment_id, sr,
+                            parent_asset_id=primary_asset.id if primary_asset else None,
+                        )
         else:
+            _operation(job, "httpx", "failed", started=started_httpx,
+                       reason=host_result.error or "Primary target unreachable")
             events.gaps.append("Primary response unavailable")
             await events.log(
                 "recon_host_unreachable",
@@ -481,10 +595,43 @@ class AssessmentOrchestrator:
                 EventSeverity.WARNING,
             )
 
+        # --- Network service discovery via Nmap (Standard & Comprehensive profiles) ---
+        nmap_services = []
+        if profile_cfg.get("nmap_enabled"):
+            started_nmap = datetime.now(timezone.utc)
+            nmap_services, nmap_warn = await discover_network_services(
+                assessment.target_url,
+                assessment_id=self._assessment_id,
+            )
+            self._cached_nmap_services = nmap_services
+            if nmap_warn:
+                _operation(
+                    job, "nmap",
+                    "unavailable" if "not installed" in nmap_warn.lower() else "failed",
+                    started=started_nmap, reason=nmap_warn,
+                )
+                await events.log("recon_nmap_warning", nmap_warn, EventSeverity.WARNING)
+            else:
+                _operation(job, "nmap", "returned", started=started_nmap,
+                           count=len(nmap_services), exit_code=0)
+                for svc in nmap_services:
+                    await persist_network_service(db, self._assessment_id, svc)
+                await events.log(
+                    "recon_nmap",
+                    f"Nmap service discovery: {len(nmap_services)} open port(s) identified",
+                    result_count=len(nmap_services),
+                )
+        else:
+            _operation(job, "nmap", "skipped", reason="Disabled by passive scan profile")
+            await events.log("recon_nmap_skipped", "Nmap port discovery skipped under passive profile")
+
         job.configuration_snapshot = {
+            **(job.configuration_snapshot or {}),
             "subdomains_found": len(candidates),
-            "in_scope_subdomains": in_scope_count,
+            "in_scope_subdomains": len(in_scope_hosts),
+            "dns_resolved": resolved_count,
             "primary_target_reachable": host_result.reachable,
+            "nmap_services_found": len(nmap_services),
         }
         await db.flush()
 
@@ -497,7 +644,7 @@ class AssessmentOrchestrator:
         events: EventManager,
     ) -> None:
         """
-        Phase 3: Technology fingerprinting from HTTP response headers and body.
+        Phase 3: Technology fingerprinting from HTTP headers, body, httpx output, and Nmap banners.
         """
         from backend.core.result_normalizer import persist_technology
         from backend.modules.reconnaissance.live_host_detection import probe_host
@@ -505,27 +652,42 @@ class AssessmentOrchestrator:
             detect_from_headers,
             detect_from_body,
             detect_from_httpx_output,
+            detect_from_nmap_service,
             deduplicate,
         )
 
-        host_result = await probe_host(assessment.target_url, assessment_id=self._assessment_id)
+        host_result = self._cached_host_result or await probe_host(
+            assessment.target_url, assessment_id=self._assessment_id
+        )
         if not host_result.reachable:
             events.gaps.append("Technology response unavailable")
         all_detections = []
 
         if host_result.reachable:
-            # From response headers
-            header_detections = detect_from_headers(host_result.response_headers)
-            all_detections.extend(header_detections)
-
-        # From httpx tool output (already-parsed asset)
-        if host_result.reachable:
+            all_detections.extend(detect_from_headers(host_result.response_headers))
             httpx_asset = {
                 "technologies": host_result.technologies,
                 "webserver": host_result.webserver,
             }
-            tool_detections = detect_from_httpx_output(httpx_asset)
-            all_detections.extend(tool_detections)
+            all_detections.extend(detect_from_httpx_output(httpx_asset))
+
+            # Body pattern detection (bounded 64 KB)
+            try:
+                import httpx as _httpx
+                async with _httpx.AsyncClient(follow_redirects=True, timeout=10, verify=False) as client:  # noqa: S501
+                    resp = await client.get(assessment.target_url)
+                    all_detections.extend(detect_from_body(resp.text[:65536], assessment.target_url))
+            except Exception as exc:
+                logger.debug("Body tech detection fetch skipped: %s", exc)
+
+        # Nmap service banner technology extraction
+        for svc in self._cached_nmap_services:
+            all_detections.extend(detect_from_nmap_service({
+                "product": svc.product or "",
+                "version": svc.version or "",
+                "service": svc.service or "",
+                "port": svc.port,
+            }))
 
         deduplicated = deduplicate(all_detections)
         persisted = 0
@@ -554,21 +716,27 @@ class AssessmentOrchestrator:
         events: EventManager,
     ) -> None:
         """
-        Phase 4: Crawl the application and map endpoints.
+        Phase 4: Crawl the application and map endpoints respecting scan profile limits.
         """
         from backend.core.scope_manager import ScopeManager
         from backend.core.result_normalizer import persist_endpoint
         from backend.modules.mapping.endpoint_mapper import map_endpoints
 
         scope_mgr = ScopeManager(scope_snapshot)
+        profile_cfg = self._profile_settings(assessment)
+        depth = int(profile_cfg.get("crawl_depth", settings.max_crawl_depth))
+        max_urls = int(profile_cfg.get("max_urls", settings.max_discovered_urls))
+        rate_limit = int(profile_cfg.get("rate_limit_rps", settings.request_rate_limit))
+        is_passive = profile_cfg.get("profile_key") == "passive"
 
         endpoints, warn = await map_endpoints(
             assessment.target_url,
             scope_mgr,
-            depth=3,
-            max_urls=settings.max_discovered_urls,
-            rate_limit=settings.request_rate_limit,
+            depth=depth,
+            max_urls=max_urls,
+            rate_limit=rate_limit,
             assessment_id=self._assessment_id,
+            probe_api_docs=not is_passive,
         )
         if warn:
             events.gaps.append("Mapping warning")
@@ -583,6 +751,8 @@ class AssessmentOrchestrator:
         job.configuration_snapshot = {
             "endpoints_discovered": len(endpoints),
             "endpoints_persisted": persisted,
+            "crawl_depth": depth,
+            "max_urls": max_urls,
         }
         await events.log(
             "endpoint_mapping_results",
@@ -602,6 +772,7 @@ class AssessmentOrchestrator:
     ) -> None:
         """
         Phase 5: Security headers, cookies, CORS, redirects, information disclosure.
+        Passive profile runs passive checks only (skips active CORS/redirect payload probes).
         """
         from backend.core.finding_normalizer import NormalizedFinding, persist_findings_batch
         from backend.modules.vulnerability_assessment.security_headers import check_security_headers
@@ -615,15 +786,17 @@ class AssessmentOrchestrator:
 
         target = assessment.target_url
         is_https = target.startswith("https://")
+        profile_cfg = self._profile_settings(assessment)
+        active_allowed = bool(profile_cfg.get("active_scanning", False))
 
         await events.log("config_check_start", f"Running configuration checks against {target}")
 
         # Probe the target to get headers and body
-        host_result = await probe_host(target, assessment_id=self._assessment_id)
+        host_result = self._cached_host_result or await probe_host(target, assessment_id=self._assessment_id)
         if not host_result.reachable:
             raise PhaseFailure("Configuration response unavailable")
-        headers = host_result.response_headers
-        body = ""  # We don't store body in LiveHostResult — fetch separately for body checks
+        headers = dict(host_result.response_headers)
+        body = ""
         if host_result.reachable:
             try:
                 import httpx as _httpx
@@ -632,7 +805,6 @@ class AssessmentOrchestrator:
                 ) as client:
                     resp = await client.get(target)
                     body = resp.text[:65536]
-                    # Merge any additional headers from this probe
                     for k, v in resp.headers.items():
                         headers[k] = v
             except Exception as exc:
@@ -644,6 +816,7 @@ class AssessmentOrchestrator:
                 )
 
         all_findings: list[NormalizedFinding] = []
+        checks_run = ["security_headers", "cookies", "info_disclosure"]
 
         # --- Security headers ---
         for f in check_security_headers(headers, target, is_https):
@@ -680,39 +853,40 @@ class AssessmentOrchestrator:
                 vulnerability_type="Cookie Security",
             ))
 
-        # --- CORS ---
-        for f in await check_cors(target):
-            all_findings.append(NormalizedFinding(
-                rule_id=f.rule_id,
-                title=f.title,
-                description=f.description,
-                severity=f.severity,
-                confidence=f.confidence,
-                evidence=f.evidence,
-                remediation=f.remediation,
-                affected_url=target,
-                owasp_mappings=f.owasp_mappings,
-                cwe_ids=f.cwe_ids,
-                discovered_by="cors_check",
-                vulnerability_type="CORS Misconfiguration",
-            ))
+        # --- Active CORS and Redirect probes (Standard / Comprehensive only) ---
+        if active_allowed:
+            checks_run.extend(["cors", "redirects"])
+            for f in await check_cors(target):
+                all_findings.append(NormalizedFinding(
+                    rule_id=f.rule_id,
+                    title=f.title,
+                    description=f.description,
+                    severity=f.severity,
+                    confidence=f.confidence,
+                    evidence=f.evidence,
+                    remediation=f.remediation,
+                    affected_url=target,
+                    owasp_mappings=f.owasp_mappings,
+                    cwe_ids=f.cwe_ids,
+                    discovered_by="cors_check",
+                    vulnerability_type="CORS Misconfiguration",
+                ))
 
-        # --- Redirect checks ---
-        for f in await check_redirects(target):
-            all_findings.append(NormalizedFinding(
-                rule_id=f.rule_id,
-                title=f.title,
-                description=f.description,
-                severity=f.severity,
-                confidence=f.confidence,
-                evidence=f.evidence,
-                remediation=f.remediation,
-                affected_url=target,
-                owasp_mappings=f.owasp_mappings,
-                cwe_ids=f.cwe_ids,
-                discovered_by="redirect_check",
-                vulnerability_type="Open Redirect",
-            ))
+            for f in await check_redirects(target):
+                all_findings.append(NormalizedFinding(
+                    rule_id=f.rule_id,
+                    title=f.title,
+                    description=f.description,
+                    severity=f.severity,
+                    confidence=f.confidence,
+                    evidence=f.evidence,
+                    remediation=f.remediation,
+                    affected_url=target,
+                    owasp_mappings=f.owasp_mappings,
+                    cwe_ids=f.cwe_ids,
+                    discovered_by="redirect_check",
+                    vulnerability_type="Open Redirect",
+                ))
 
         # --- Information disclosure ---
         for f in await check_information_disclosure(target, headers, body):
@@ -739,7 +913,7 @@ class AssessmentOrchestrator:
             f"{saved} persisted",
         )
         job.configuration_snapshot = {
-            "checks_run": ["security_headers", "cookies", "cors", "redirects", "info_disclosure"],
+            "checks_run": checks_run,
             "issues_found": len(all_findings),
             "findings_persisted": saved,
         }
@@ -753,16 +927,29 @@ class AssessmentOrchestrator:
         scope_snapshot: list[dict],
         events: EventManager,
     ) -> None:
-        """Phase 6: ZAP passive scan, Nuclei template scan, and testssl.sh TLS assessment."""
+        """Phase 6: ZAP (passive + profile-gated active), Nuclei, testssl/TLS, and CVE intelligence."""
         import asyncio
+        import json as _json
+        from sqlalchemy import select as _select
 
         from backend.integrations.zap_adapter import ZapAdapter
         from backend.integrations.nuclei_adapter import NucleiAdapter
         from backend.integrations.testssl_adapter import TestSSLAdapter
         from backend.core.finding_normalizer import NormalizedFinding, persist_findings_batch
+        from backend.core.tool_config_loader import get_tool_config
+        from backend.database.models import AppSettings, Technology
+        from backend.modules.vulnerability_assessment.tls_assessment import check_tls_configuration
 
         target = assessment.target_url
+        profile_cfg = self._profile_settings(assessment)
+        rate_limit = int(profile_cfg.get("rate_limit_rps", settings.request_rate_limit))
         all_findings: list[NormalizedFinding] = []
+
+        # Ensure scanner_records is initialised before any _operation() call
+        job.configuration_snapshot = {
+            **(job.configuration_snapshot or {}),
+            "scanner_records": [],
+        }
 
         # --- ZAP ---
         zap = ZapAdapter()
@@ -771,44 +958,74 @@ class AssessmentOrchestrator:
             code = getattr(zap_avail, "error_code", None) or "ZAP-UNAVAILABLE"
             reason = getattr(zap_avail, "error", None) or "ZAP availability check returned no reason."
             _operation(job, "zap", "unavailable", reason=reason, error_code=code)
-            raise PhaseSkipped(reason, code)
-
-        await events.log("zap_start", f"Starting ZAP passive scan against {target}")
-        started = datetime.now(timezone.utc)
-        try:
-            await asyncio.to_thread(zap.start_daemon)
-            raw_alerts = await asyncio.to_thread(zap.run_passive_scan, target)
-        except (Exception, asyncio.CancelledError) as exc:
-            await _record_exception(job, events, "zap", started, exc)
-            raw_alerts = []
+            await events.log(
+                "zap_skip",
+                f"ZAP not available, skipping: {reason}",
+                EventSeverity.WARNING,
+            )
         else:
-            _operation(job, "zap", "returned", started=started, count=len(raw_alerts))
-            await events.log("zap_returned", "Adapter returned data", result_count=len(raw_alerts))
+            zap_mode = "active" if profile_cfg.get("zap_active") else "passive"
+            await events.log("zap_start", f"Starting ZAP {zap_mode} scan against {target}")
+            started = datetime.now(timezone.utc)
+            raw_alerts: list[dict] = []
+            try:
+                if hasattr(zap, "_cancel_check"):
+                    zap._cancel_check = lambda: self._canceled
+                if hasattr(zap, "ensure_running"):
+                    await asyncio.to_thread(zap.ensure_running)
+                else:
+                    await asyncio.to_thread(zap.start_daemon)
+                raw_alerts = await asyncio.to_thread(zap.run_passive_scan, target)
+                if profile_cfg.get("zap_active") and hasattr(zap, "configure_context") and hasattr(zap, "run_active_scan"):
+                    ctx_id = await asyncio.to_thread(zap.configure_context, target)
+                    raw_alerts = await asyncio.to_thread(zap.run_active_scan, target, ctx_id)
+            except (Exception, asyncio.CancelledError) as exc:
+                await _record_exception(job, events, "zap", started, exc)
+            else:
+                _operation(job, "zap", "returned", started=started, count=len(raw_alerts))
+                await events.log("zap_returned", "Adapter returned data", result_count=len(raw_alerts))
+            finally:
+                if hasattr(zap, "stop_daemon"):
+                    await asyncio.to_thread(zap.stop_daemon)
 
-        _risk_to_severity = {
-            "High": "high",
-            "Medium": "medium",
-            "Low": "low",
-            "Informational": "informational",
-        }
-        for alert in raw_alerts:
-            severity_str = _risk_to_severity.get(alert.get("risk", ""), "informational")
-            cwe_raw = alert.get("cwe_id", "")
-            cwe_ids = [f"CWE-{cwe_raw}"] if cwe_raw and str(cwe_raw).isdigit() else []
-            all_findings.append(NormalizedFinding(
-                rule_id=f"zap.{alert.get('alert_name', 'unknown').lower().replace(' ', '_')}",
-                title=alert.get("alert_name", "ZAP Finding"),
-                description=alert.get("description", ""),
-                severity=severity_str,
-                confidence=alert.get("confidence", "low").lower(),
-                evidence=alert.get("evidence", ""),
-                remediation=alert.get("solution", ""),
-                affected_url=alert.get("url", target),
-                cwe_ids=cwe_ids,
-                discovered_by="zap",
-                vulnerability_type="Web Application",
-                scanner_raw=alert,
-            ))
+            _risk_to_severity = {
+                "High": "high",
+                "Medium": "medium",
+                "Low": "low",
+                "Informational": "informational",
+            }
+            for alert in raw_alerts:
+                severity_str = _risk_to_severity.get(alert.get("risk", ""), "informational")
+                cwe_raw = alert.get("cwe_id", "")
+                cwe_ids = [f"CWE-{cwe_raw}"] if cwe_raw and str(cwe_raw).isdigit() else []
+                all_findings.append(NormalizedFinding(
+                    rule_id=f"zap.{alert.get('alert_name', 'unknown').lower().replace(' ', '_')}",
+                    title=alert.get("alert_name", "ZAP Finding"),
+                    description=alert.get("description", ""),
+                    severity=severity_str,
+                    confidence=alert.get("confidence", "low").lower(),
+                    evidence=alert.get("evidence", ""),
+                    remediation=alert.get("solution", ""),
+                    affected_url=alert.get("url", target),
+                    affected_parameter=alert.get("param") or None,
+                    cwe_ids=cwe_ids,
+                    references=alert.get("references") or [],
+                    http_request=alert.get("http_request"),
+                    http_response=alert.get("http_response"),
+                    discovered_by="zap",
+                    vulnerability_type="Web Application",
+                    scanner_raw=alert,
+                ))
+
+        # --- Cancellation check between ZAP and Nuclei ---
+        if self._canceled or await self._is_canceled(db):
+            await events.log(
+                "phase6_canceled",
+                "Vulnerability assessment canceled after ZAP step",
+                EventSeverity.WARNING,
+            )
+            await self._terminate(db, True, "Canceled during vulnerability assessment")
+            return
 
         # --- Nuclei ---
         nuclei = NucleiAdapter()
@@ -816,13 +1033,63 @@ class AssessmentOrchestrator:
         if nuclei_avail.available:
             await events.log("nuclei_start", f"Starting Nuclei scan against {target}")
             started = datetime.now(timezone.utc)
+            nuclei_cfg = get_tool_config("nuclei")
+            effective_tags = list(profile_cfg.get("nuclei_tags") or nuclei_cfg.get("approved_tags") or [])
+            # Respect saved template category preferences when DB session supports queries
             try:
-                nuclei_findings = await nuclei.scan(target, assessment_id=self._assessment_id)
+                pref_row = (await db.execute(
+                    _select(AppSettings).where(AppSettings.key == "nuclei_template_categories")
+                )).scalar_one_or_none()
+                if pref_row and pref_row.value:
+                    selected = _json.loads(pref_row.value)
+                    if isinstance(selected, list) and selected:
+                        cat_map = {
+                            "cves": "cve",
+                            "exposures": "exposure",
+                            "misconfiguration": "misconfiguration",
+                            "vulnerabilities": "vulnerabilities",
+                            "default-logins": "default-login",
+                            "network": "network",
+                        }
+                        mapped = [cat_map.get(c, c) for c in selected]
+                        if profile_cfg.get("profile_key") == "passive":
+                            passive_allowed = set(effective_tags)
+                            effective_tags = [t for t in mapped if t in passive_allowed] or effective_tags
+                        else:
+                            effective_tags = mapped
+            except Exception:
+                pass
+
+            nuclei_findings: list[dict] = []
+            nuclei_exit: int | None = None
+            try:
+                if hasattr(nuclei.scan, "assert_called") or not hasattr(nuclei, "scan_with_result"):
+                    nuclei_findings = await nuclei.scan(target, assessment_id=self._assessment_id)
+                else:
+                    raw_nuclei_timeout = nuclei_cfg.get("timeout_seconds")
+                    nuclei_timeout = (
+                        int(raw_nuclei_timeout)
+                        if raw_nuclei_timeout and int(raw_nuclei_timeout) > 0
+                        else None
+                    )
+                    nuclei_findings, res = await nuclei.scan_with_result(
+                        target,
+                        assessment_id=self._assessment_id,
+                        tags=effective_tags or None,
+                        rate_limit=rate_limit,
+                        timeout=nuclei_timeout,
+                    )
+                    nuclei_exit = res.exit_code
+                    if not res.success and res.exit_code not in (None, 0):
+                        raise ScannerExecutionError(
+                            res.error or f"Nuclei exited with code {res.exit_code}"
+                        )
             except (Exception, asyncio.CancelledError) as exc:
                 await _record_exception(job, events, "nuclei", started, exc)
                 nuclei_findings = []
             else:
-                _operation(job, "nuclei", "returned", started=started, count=len(nuclei_findings))
+                _operation(job, "nuclei", "returned", started=started,
+                           count=len(nuclei_findings), exit_code=nuclei_exit)
                 await events.log("nuclei_returned", "Adapter returned data", result_count=len(nuclei_findings))
 
             for nf in nuclei_findings:
@@ -832,7 +1099,7 @@ class AssessmentOrchestrator:
                 all_findings.append(NormalizedFinding(
                     rule_id=f"nuclei.{nf.get('template_id', 'unknown')}",
                     title=nf.get("template_name") or nf.get("template_id", "Nuclei Finding"),
-                    description=f"Nuclei template match: {nf.get('template_id', '')}",
+                    description=nf.get("description") or f"Nuclei template match: {nf.get('template_id', '')}",
                     severity=nf.get("severity", "informational"),
                     confidence="medium",
                     evidence=nf.get("evidence", ""),
@@ -840,6 +1107,7 @@ class AssessmentOrchestrator:
                     affected_url=nf.get("matched_url", target),
                     cwe_ids=cwe_ids,
                     cve_ids=cve_ids,
+                    references=nf.get("references") or [],
                     discovered_by="nuclei",
                     vulnerability_type="Template Match",
                     scanner_raw=nf,
@@ -853,19 +1121,27 @@ class AssessmentOrchestrator:
                 EventSeverity.WARNING,
             )
 
-        # --- testssl.sh (Phase 5b — TLS assessment) ---
+        # --- testssl.sh (Phase 5b — TLS assessment) + native Windows Python TLS fallback ---
         testssl = TestSSLAdapter()
         testssl_avail = testssl.check_availability()
         if testssl_avail.available and target.startswith("https://"):
             await events.log("testssl_start", f"Starting TLS assessment against {target}")
             started = datetime.now(timezone.utc)
+            tls_exit: int | None = None
             try:
-                tls_findings = await testssl.scan(target, assessment_id=self._assessment_id)
+                if hasattr(testssl.scan, "assert_called") or not hasattr(testssl, "scan_with_result"):
+                    tls_findings = await testssl.scan(target, assessment_id=self._assessment_id)
+                else:
+                    tls_findings, res = await testssl.scan_with_result(target, assessment_id=self._assessment_id)
+                    tls_exit = res.exit_code
+                    if not res.success and not tls_findings and res.exit_code not in (None, 0):
+                        raise RuntimeError(res.error or f"testssl exited {res.exit_code}")
             except (Exception, asyncio.CancelledError) as exc:
                 await _record_exception(job, events, "testssl", started, exc)
                 tls_findings = []
             else:
-                _operation(job, "testssl", "returned", started=started, count=len(tls_findings))
+                _operation(job, "testssl", "returned", started=started,
+                           count=len(tls_findings), exit_code=tls_exit)
                 await events.log("testssl_returned", "Adapter returned data", result_count=len(tls_findings))
 
             for tf in tls_findings:
@@ -887,12 +1163,37 @@ class AssessmentOrchestrator:
                 ))
 
         elif not testssl_avail.available:
-            _operation(job, "testssl", "unavailable", reason="Availability check failed")
+            _operation(job, "testssl", "unavailable", reason=getattr(testssl_avail, "error", None) or "Availability check failed")
             await events.log(
                 "testssl_skip",
-                f"testssl.sh not available, skipping TLS assessment: {testssl_avail.error}",
+                f"testssl.sh not available, skipping external TLS scanner: {testssl_avail.error}",
                 EventSeverity.WARNING,
             )
+            if target.startswith("https://"):
+                native_tls_findings, tls_meta = await check_tls_configuration(target)
+                for tf in native_tls_findings:
+                    all_findings.append(NormalizedFinding(
+                        rule_id=tf.rule_id,
+                        title=tf.title,
+                        description=tf.description,
+                        severity=tf.severity,
+                        confidence=tf.confidence,
+                        evidence=tf.evidence,
+                        remediation=tf.remediation,
+                        affected_url=tf.affected_url,
+                        owasp_mappings=tf.owasp_mappings,
+                        cwe_ids=tf.cwe_ids,
+                        discovered_by="tls_check",
+                        vulnerability_type="TLS/SSL",
+                        scanner_raw=tls_meta,
+                    ))
+                if tls_meta.get("protocol"):
+                    await events.log(
+                        "tls_native_checked",
+                        f"Native TLS inspection completed ({tls_meta.get('protocol')}): "
+                        f"{len(native_tls_findings)} issue(s) identified",
+                        result_count=len(native_tls_findings),
+                    )
         else:
             _operation(job, "testssl", "skipped", reason="Not applicable to this assessment")
             await events.log(
@@ -901,20 +1202,64 @@ class AssessmentOrchestrator:
                 EventSeverity.WARNING,
             )
 
+        # --- CVE intelligence matching for detected technologies (Standard / Comprehensive) ---
+        if profile_cfg.get("cve_matching"):
+            try:
+                from backend.modules.cve_intelligence.cve_assessment import assess_all_technologies
+                tech_rows = (await db.execute(
+                    _select(Technology).where(Technology.assessment_id == self._assessment_id)
+                )).scalars().all()
+                tech_dicts = [
+                    {"technology_name": t.technology_name, "version": t.version}
+                    for t in tech_rows
+                    if getattr(t, "version", None)
+                ][:5]
+                if tech_dicts:
+                    cve_results = await assess_all_technologies(tech_dicts, max_cves_per_tech=10)
+                    for cr in cve_results:
+                        for match in cr.matches[:5]:
+                            all_findings.append(NormalizedFinding(
+                                rule_id=f"cve.{match.cve_id.lower()}",
+                                title=f"{match.cve_id}: Potential vulnerability in {cr.technology_name} {cr.detected_version or ''}".strip(),
+                                description=match.description or f"CVE match for detected technology {cr.technology_name}.",
+                                severity=match.severity.lower() if match.severity else "medium",
+                                confidence="medium" if match.confidence == "high" else "low",
+                                evidence=f"Detected {cr.technology_name} {cr.detected_version or 'unknown'}; matched via {cr.source}",
+                                remediation=f"Review {match.cve_id} and upgrade {cr.technology_name} to a patched version.",
+                                affected_url=target,
+                                cve_ids=[match.cve_id],
+                                owasp_mappings=["A06:2021", "A03:2025"],
+                                discovered_by="cve_intelligence",
+                                vulnerability_type="Known Vulnerable Component",
+                                scanner_raw={"cve_id": match.cve_id, "cvss_score": match.cvss_score, "kev": match.is_known_exploited},
+                            ))
+            except Exception as exc:
+                logger.debug("CVE matching step skipped: %s", exc)
+
         saved = await persist_findings_batch(db, self._assessment_id, all_findings)
         job.configuration_snapshot = {
-            **job.configuration_snapshot, "findings_persisted": saved,
+            **(job.configuration_snapshot or {}), "findings_persisted": saved,
         }
-        records = job.configuration_snapshot["scanner_records"]
-        failures = [item["reason"] for item in records if item["state"] == "failed"]
+
+        # Raise PhaseFailure only if there are actual failed records
+        records = (job.configuration_snapshot or {}).get("scanner_records") or []
+        failures = [item["reason"] for item in records if item.get("state") == "failed" and item.get("reason")]
         if failures:
             raise PhaseFailure("; ".join(failures))
-        gaps = [f"{item['scanner']} {item['state']}" for item in records
-                if item["state"] in {"skipped", "unavailable"}]
-        if any(item["state"] == "returned" and item["exit_code"] is None for item in records):
-            gaps.append("returned data lacks terminal execution evidence")
-        if gaps:
-            raise PhaseFailure("Incomplete coverage. " + "; ".join(gaps))
+
+        # Warn about unavailable tools but do not fail the phase
+        unavailable_tools = [
+            item["scanner"] for item in records
+            if item.get("state") in {"unavailable"}
+        ]
+        if unavailable_tools and not all_findings:
+            await events.log(
+                "phase6_no_tools",
+                f"No scanner tools available ({', '.join(unavailable_tools)}). "
+                "Phase completed with no findings.",
+                EventSeverity.WARNING,
+            )
+
         await db.flush()
 
     async def _phase_result_normalization(

@@ -50,7 +50,7 @@ async def probe_host(url: str, timeout: int = 10, assessment_id: str | None = No
     avail = adapter.check_availability()
 
     if avail.available:
-        config: dict = {"timeout": timeout}
+        config: dict = {"timeout": timeout, "include_response_headers": True}
         if assessment_id:
             config["assessment_id"] = assessment_id
         result = await adapter.execute(url, config=config)

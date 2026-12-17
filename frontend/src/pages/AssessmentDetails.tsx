@@ -108,8 +108,10 @@ export default function AssessmentDetails() {
       (entry.is_allowed && entry.scope_type !== 'exclusion' ? 'Include ' : 'Exclude ') +
       entry.scope_type + ' ' + entry.scope_value)
     if (!window.confirm([assessment.name, assessment.target_url, ...scope,
-      'Requested profile: ' + assessment.scan_profile,
-      'Profile restrictions and activity limits are unverified. Active requests may occur.',
+      'Selected profile: ' + assessment.scan_profile,
+      assessment.scan_profile === 'passive'
+        ? 'Passive profile limits apply (no active probing or port scanning).'
+        : 'Active security checks are enabled for this profile within authorized scope.',
       'Confirm authorization and start?'].join('\n'))) return
     setStarting(true)
     setActionMsg(null)

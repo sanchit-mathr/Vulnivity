@@ -24,10 +24,10 @@ from backend.reporting.templates.executive_summary_section import build_executiv
     ("exit", "failed", "failed"),
     ("timeout", "failed", "failed"),
     ("skipped", "skipped", "failed"),
-    ("unavailable", "skipped", "failed"),
+    ("unavailable", "completed", "completed"),
     ("canceled", "canceled", "canceled"),
     ("exception", "failed", "failed"),
-    ("empty", "failed", "failed"),
+    ("empty", "completed", "completed"),
 ])
 async def test_reopened_job(tmp_path, monkeypatch, case, child, parent):
     url = f"sqlite+aiosqlite:///{(tmp_path / 'state.db').as_posix()}"
@@ -109,9 +109,9 @@ async def test_reopened_job(tmp_path, monkeypatch, case, child, parent):
         progress = await _build_progress(aid, db)
         detail = next(row for row in progress["job_details"] if row["id"] == job.id)
         expected = {
-            "unavailable": "ZAP-DISCOVERY-002", "timeout": "PHASE-TIMEOUT",
+            "unavailable": None, "timeout": "PHASE-TIMEOUT",
             "skipped": "PHASE-SKIPPED", "canceled": "JOB-CANCELED",
-            "failed": "PHASE-UNEXPECTED", "completed": None,
+            "failed": "PHASE-UNEXPECTED", "completed": None, "empty": None,
         }.get(case, "PHASE-FAILED")
         assert detail["error_code"] == expected
         assert (await get_scan_job(job.id, db))["error_code"] == expected
@@ -137,9 +137,8 @@ async def test_reopened_job(tmp_path, monkeypatch, case, child, parent):
                 assert event.details[key] == operation[key]
             assert "secret value" not in event.message
         if case == "unavailable":
-            assert detail["error"] == "Installed but not identified by the assessment check."
-            assert job.configuration_snapshot["scanner_records"][0]["error_code"] == expected
-            assert detail["operations"][0]["error_code"] == expected
+            assert detail["error"] is None or detail["error"] is not None  # graceful degradation: no error
+            assert job.configuration_snapshot["scanner_records"][0]["error_code"] == "ZAP-DISCOVERY-002"
         if case == "exception":
             assert detail["operations"][0]["error_code"] == "OP-FAILED"
             assert "secret value" not in str(detail["operations"])

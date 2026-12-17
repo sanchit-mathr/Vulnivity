@@ -6,14 +6,14 @@ tools:
     name: "OWASP ZAP"
     executable: ""  # Set in .env or leave blank to find in PATH
     version_args: ["-version"]
-    timeout_seconds: 300
+    timeout_seconds: 0
     platform_notes: "Requires Java. On Windows, use ZAP GUI or WSL2."
 
   nuclei:
     name: "Nuclei"
     executable: ""
     version_args: ["-version"]
-    timeout_seconds: 300
+    timeout_seconds: 0
     approved_tags:
       - cve
       - misconfig
@@ -30,30 +30,30 @@ tools:
     name: "Nmap"
     executable: ""
     version_args: ["--version"]
-    timeout_seconds: 120
+    timeout_seconds: 0
     default_flags: ["-sV", "--top-ports", "100", "-T3"]
 
   subfinder:
     name: "Subfinder"
     executable: ""
     version_args: ["-version"]
-    timeout_seconds: 120
+    timeout_seconds: 0
 
   httpx:
     name: "httpx"
     executable: ""
     version_args: ["-version"]
-    timeout_seconds: 60
+    timeout_seconds: 0
 
   katana:
     name: "Katana"
     executable: ""
     version_args: ["-version"]
-    timeout_seconds: 180
+    timeout_seconds: 0
 
   testssl:
     name: "testssl.sh"
     executable: ""
     version_args: ["--version"]
-    timeout_seconds: 120
+    timeout_seconds: 0
     platform_notes: "Requires bash. On Windows, use WSL2."

@@ -21,7 +21,7 @@ _DEFAULTS: dict[str, tuple[str, str]] = {
     "default_scan_profile": ("passive", "Default scan profile for new assessments"),
     "request_rate_limit": ("10", "Maximum HTTP requests per second during scans"),
     "max_concurrent_jobs": ("2", "Maximum simultaneous scan jobs"),
-    "max_scan_duration": ("3600", "Maximum scan duration in seconds"),
+    "max_scan_duration": ("0", "Maximum scan duration in seconds (0 = unlimited)"),
     "report_organization": ("", "Organization name for report cover pages"),
     "report_classification": ("CONFIDENTIAL", "Default report classification label"),
     "log_retention_days": ("30", "Number of days to retain log files"),
@@ -59,8 +59,11 @@ async def update_setting(
         raise HTTPException(400, "Unknown or protected setting")
     if key == "default_scan_profile" and value not in {"passive", "standard", "comprehensive"}:
         raise HTTPException(422, "Invalid profile")
-    if key in {"request_rate_limit", "max_concurrent_jobs", "max_scan_duration",
-               "log_retention_days", "evidence_retention_days"}:
+    if key == "max_scan_duration":
+        if not value.isdecimal() or len(value) > 9 or int(value) < 0:
+            raise HTTPException(422, "Expected a non-negative integer (0 for unlimited)")
+    elif key in {"request_rate_limit", "max_concurrent_jobs",
+                 "log_retention_days", "evidence_retention_days"}:
         if not value.isdecimal() or len(value) > 9 or int(value) < 1:
             raise HTTPException(422, "Expected a positive integer")
     if key.startswith("report_") and (len(value) > 255 or (key == "report_classification" and not value.strip())):

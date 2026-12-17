@@ -182,6 +182,23 @@ async def validate_finding(
     reviewer: str | None = None,
     db: AsyncSession = Depends(get_db),
 ) -> FindingResponse:
+    repo = FindingRepository(db)
+    existing = await repo.get_by_id(finding_id)
+    if existing is None:
+        raise HTTPException(status_code=404, detail="Finding not found")
+
+    if validation_status in {
+        ValidationStatus.FALSE_POSITIVE,
+        ValidationStatus.NOT_REPRODUCIBLE,
+        ValidationStatus.ACCEPTED_RISK,
+    }:
+        effective_notes = (notes if notes is not None else existing.validation_notes) or ""
+        if not effective_notes.strip():
+            raise HTTPException(
+                status_code=422,
+                detail=f"A rationale in validation notes is required when marking a finding as {validation_status.value}.",
+            )
+
     update_data: dict = {
         "validation_status": validation_status,
         "validated_at": datetime.now(timezone.utc),

@@ -162,11 +162,25 @@ export default function FindingDetail() {
 
   async function changeStatus(field: 'validation_status' | 'remediation_status' | 'retest_status', value: string) {
     if (!id || !finding || saving) return
+    if (
+      field === 'validation_status' &&
+      ['false_positive', 'not_reproducible', 'accepted_risk'].includes(value) &&
+      !validationNotes.trim() &&
+      !(finding.validation_notes ?? '').trim()
+    ) {
+      setError('Enter validation notes explaining the rationale before setting this status.')
+      return
+    }
     setSaving(true)
     setError(null)
     try {
       if (field === 'validation_status') {
-        const updated = await findingService.validate(id, value as ValidationStatus)
+        const updated = await findingService.validate(
+          id,
+          value as ValidationStatus,
+          validationNotes.trim() || undefined,
+          reviewer.trim() || undefined,
+        )
         setFinding(updated as Finding)
       } else {
         const updated = await findingService.update(id, { [field]: value })

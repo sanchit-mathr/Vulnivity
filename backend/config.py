@@ -54,7 +54,7 @@ class Settings(BaseSettings):
     # Scan defaults
     default_scan_profile: Literal["passive", "standard", "comprehensive"] = "passive"
     max_concurrent_jobs: int = 2
-    max_scan_duration_seconds: int = 3600
+    max_scan_duration_seconds: int = 0
     request_rate_limit: int = 10
     max_crawl_depth: int = 3
     max_discovered_urls: int = 500
@@ -79,7 +79,7 @@ class Settings(BaseSettings):
 
     # ZAP daemon settings
     ZAP_API_KEY: str = ""
-    ZAP_PORT: int = 8080
+    ZAP_PORT: int = 8090
 
     # CVE intelligence
     nvd_api_key: str = ""

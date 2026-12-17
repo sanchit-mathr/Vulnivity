@@ -138,7 +138,7 @@ def build_owasp_coverage(data: ReportData) -> list:
     flowables.append(cov_table)
     flowables.append(Spacer(1, 8))
 
-    # Legend
+    # Legend — single flat table with aligned cell heights
     legend_items = [
         ("Tested", STATUS_COLOURS["tested"]),
         ("Finding Detected", STATUS_COLOURS["finding_detected"]),
@@ -146,29 +146,28 @@ def build_owasp_coverage(data: ReportData) -> list:
         ("Not Assessed", STATUS_COLOURS["not_assessed"]),
         ("Not Applicable", STATUS_COLOURS["not_applicable"]),
     ]
-    legend_row = []
-    for label, colour in legend_items:
-        cell = Table(
-            [[Paragraph(label, ParagraphStyle("leg", fontName="Helvetica", fontSize=7,
-                                               textColor=colors.white))]],
-            colWidths=[3 * cm],
-        )
-        cell.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, -1), colour),
-            ("TOPPADDING", (0, 0), (-1, -1), 3),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
-            ("LEFTPADDING", (0, 0), (-1, -1), 4),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 4),
-        ]))
-        legend_row.append(cell)
-
-    legend_table = Table([legend_row], colWidths=[3 * cm] * len(legend_items), hAlign="LEFT")
-    legend_table.setStyle(TableStyle([
-        ("LEFTPADDING", (0, 0), (-1, -1), 0),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 2),
-        ("TOPPADDING", (0, 0), (-1, -1), 0),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
-    ]))
+    legend_style_p = ParagraphStyle(
+        "leg", fontName="Helvetica-Bold", fontSize=7.5,
+        textColor=colors.white, alignment=1, leading=10,
+    )
+    legend_row = [Paragraph(label, legend_style_p) for label, _ in legend_items]
+    legend_table = Table(
+        [legend_row],
+        colWidths=[2.6 * cm, 3.4 * cm, 4.4 * cm, 3.3 * cm, 3.3 * cm],
+        hAlign="LEFT",
+    )
+    legend_cmds = [
+        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+        ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+        ("TOPPADDING", (0, 0), (-1, -1), 4),
+        ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+        ("LEFTPADDING", (0, 0), (-1, -1), 4),
+        ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ("GRID", (0, 0), (-1, -1), 1, colors.white),
+    ]
+    for col_idx, (_, colour) in enumerate(legend_items):
+        legend_cmds.append(("BACKGROUND", (col_idx, 0), (col_idx, 0), colour))
+    legend_table.setStyle(TableStyle(legend_cmds))
     flowables.append(legend_table)
     flowables.append(Spacer(1, 12))
     return flowables

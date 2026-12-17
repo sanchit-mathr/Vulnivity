@@ -9,17 +9,17 @@ const SCAN_PROFILES: { value: ScanProfile; label: string; description: string }[
   {
     value: 'passive',
     label: 'Passive',
-    description: 'Intended for low impact. Passive-only behavior is unverified.',
+    description: 'Low-impact discovery (5 RPS max, crawl depth 2, up to 100 URLs). Passive checks, ZAP passive scan, and safe Nuclei tags only; no Nmap port scan or active probing.',
   },
   {
     value: 'standard',
     label: 'Standard',
-    description: 'Intended for moderate activity. Assume active requests are possible.',
+    description: 'Controlled assessment (10 RPS, crawl depth 3, up to 300 URLs). Includes Nmap service discovery, configuration checks, ZAP passive/active scan, approved Nuclei tags, and CVE matching.',
   },
   {
     value: 'comprehensive',
     label: 'Comprehensive',
-    description: 'Intended for higher activity. Requires explicit approval for active testing.',
+    description: 'Expanded authorized assessment (10 RPS, crawl depth 4, up to 500 URLs). Runs full discovery, Nmap, ZAP passive/active scan, expanded Nuclei checks, TLS inspection, and CVE intelligence.',
   },
 ]
 
@@ -278,7 +278,9 @@ export default function NewAssessment() {
               {item.is_allowed ? 'Include' : 'Exclude'} · {item.scope_type} · {item.scope_value}
             </p>
           ))}
-          <p className="text-yellow-300">Profile limits are unverified. Saving does not start any activity.</p>
+          <p className="text-xs text-gray-400">
+            Execution follows the selected profile limits and scope boundaries. Saving does not start any activity.
+          </p>
         </section>
         {/* Authorization */}
         <section className="card">

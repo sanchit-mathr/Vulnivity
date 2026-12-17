@@ -51,8 +51,12 @@ async def get_effective_settings(db: AsyncSession) -> dict[str, Any]:
         if db_key in db_rows:
             try:
                 value = coerce(db_rows[db_key])
-                if coerce is int and value <= 0:
-                    raise ValueError("Nonpositive limit")
+                if coerce is int:
+                    if db_key == "max_scan_duration":
+                        if value < 0:
+                            raise ValueError("Negative limit")
+                    elif value <= 0:
+                        raise ValueError("Nonpositive limit")
                 if db_key == "default_scan_profile" and value not in {"passive", "standard", "comprehensive"}:
                     raise ValueError("Unknown profile")
                 effective[env_attr] = value
