@@ -8,6 +8,8 @@ ZAP inventory is read-only and separate from runtime execution.
 import asyncio
 import logging
 import shutil
+import time
+import weakref
 from dataclasses import dataclass
 from typing import Any
 
@@ -105,10 +107,28 @@ _ADAPTER_MAP: dict[str, Any] = {
     "zap": ZapAdapter(),
     "testssl": TestSSLAdapter(),
 }
+_DEFAULT_REGISTRY_KEYS = tuple(t["key"] for t in _TOOL_REGISTRY)
 
 
 class ToolManager:
     """Checks availability of external security tools using safe subprocess calls."""
+
+    _CACHE_TTL_SECONDS = 30.0
+
+    def __init__(self) -> None:
+        self._loop_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+            weakref.WeakKeyDictionary()
+        )
+        self._status_cache: list[dict] | None = None
+        self._cache_expires_at: float = 0.0
+
+    def _get_loop_lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        lock = self._loop_locks.get(loop)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._loop_locks[loop] = lock
+        return lock
 
     async def check_tool(self, tool_def: dict) -> ToolStatus:
         name = tool_def["name"]
@@ -123,12 +143,17 @@ class ToolManager:
                 platform_notes="Runtime and connectivity unchecked. Assessment functionality unverified.",
             )
 
-        # Other tools retain their existing checks.
+        # Other tools retain their existing checks (run off the event loop so
+        # blocking subprocess probes such as WSL/version checks do not stall API routes).
         if key in _ADAPTER_MAP:
             adapter = _ADAPTER_MAP[key]
-            # Reset cached availability so we always get a fresh result per check_all_tools call
-            adapter._cached_availability = None  # type: ignore[attr-defined]
-            avail = adapter.check_availability()  # type: ignore[attr-defined]
+
+            def _probe() -> Any:
+                # Reset cached availability so each uncached probe reflects current environment.
+                adapter._cached_availability = None  # type: ignore[attr-defined]
+                return adapter.check_availability()  # type: ignore[attr-defined]
+
+            avail = await asyncio.to_thread(_probe)
             exe = avail.executable_path or tool_def["fallback_names"][0]
             return ToolStatus(
                 name=name,
@@ -230,7 +255,7 @@ class ToolManager:
                    definition["key"], row.available, row.error_code or "-")
         return row
 
-    async def check_all_tools(self) -> list[dict]:
+    async def _collect_all_tools(self) -> list[dict]:
         results = await asyncio.gather(
             *[self._status_with_diagnostics(tool) for tool in _TOOL_REGISTRY],
             return_exceptions=False,
@@ -248,6 +273,22 @@ class ToolManager:
             }
             for r in results
         ]
+
+    async def check_all_tools(self, *, refresh: bool = False) -> list[dict]:
+        cache_eligible = (
+            tuple(t["key"] for t in _TOOL_REGISTRY) == _DEFAULT_REGISTRY_KEYS
+            and type(self).check_tool is _BASE_CHECK_TOOL
+        )
+        if not cache_eligible:
+            return await self._collect_all_tools()
+
+        async with self._get_loop_lock():
+            if not refresh and self._status_cache is not None and time.monotonic() < self._cache_expires_at:
+                return [dict(row) for row in self._status_cache]
+            payload = await self._collect_all_tools()
+            self._status_cache = payload
+            self._cache_expires_at = time.monotonic() + self._CACHE_TTL_SECONDS
+            return [dict(row) for row in payload]
 
     def get_tool_status_dict(self) -> dict[str, dict]:
         """
@@ -273,3 +314,11 @@ class ToolManager:
                 "error": avail.error,
             }
         return result
+
+
+_BASE_CHECK_TOOL = ToolManager.check_tool
+
+
+def get_zap_adapter() -> ZapAdapter:
+    """Return the shared OWASP ZAP adapter instance."""
+    return _ADAPTER_MAP["zap"]

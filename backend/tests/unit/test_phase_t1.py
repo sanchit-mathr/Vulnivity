@@ -204,3 +204,68 @@ async def test_job_manager_respects_dynamic_max_concurrent_override() -> None:
 
     gate.set()
     await jm.wait_for("job-1", timeout=2)
+
+
+@pytest.mark.asyncio
+async def test_tool_manager_offloads_probe_and_caches_concurrent_calls() -> None:
+    import threading
+
+    from backend.core import tool_manager as tm_mod
+
+    loop_thread_id = threading.get_ident()
+    probe_threads: list[int] = []
+    unavailable = ToolAvailability(available=False, error="not installed")
+
+    def fake_probe() -> ToolAvailability:
+        probe_threads.append(threading.get_ident())
+        return unavailable
+
+    zap_diag = {
+        "executable": "zaproxy",
+        "version": None,
+        "installed": False,
+        "readable": False,
+        "installation": "missing",
+        "error": "ZAP missing",
+        "endpoint_error": None,
+        "error_code": "TOOL-MISSING",
+    }
+
+    tm = tm_mod.ToolManager()
+    with (
+        patch.object(tm_mod._ADAPTER_MAP["nmap"], "check_availability", side_effect=fake_probe),
+        patch.object(tm_mod._ADAPTER_MAP["nuclei"], "check_availability", return_value=unavailable),
+        patch.object(tm_mod._ADAPTER_MAP["subfinder"], "check_availability", return_value=unavailable),
+        patch.object(tm_mod._ADAPTER_MAP["httpx"], "check_availability", return_value=unavailable),
+        patch.object(tm_mod._ADAPTER_MAP["katana"], "check_availability", return_value=unavailable),
+        patch.object(tm_mod._ADAPTER_MAP["testssl"], "check_availability", return_value=unavailable),
+        patch.object(tm_mod._ADAPTER_MAP["zap"], "inventory_diagnostic", return_value=zap_diag),
+    ):
+        first, second, third = await asyncio.gather(
+            tm.check_all_tools(),
+            tm.check_all_tools(),
+            tm.check_all_tools(),
+        )
+        assert len(first) == len(tm_mod._TOOL_REGISTRY)
+        assert first == second == third
+        assert len(probe_threads) == 1
+        assert probe_threads[0] != loop_thread_id
+
+        await tm.check_all_tools(refresh=True)
+        assert len(probe_threads) == 2
+
+
+def test_find_wsl_testssl_uses_single_bounded_probe() -> None:
+    import subprocess
+
+    from backend.integrations.testssl_adapter import _find_wsl_testssl
+
+    failed = MagicMock(returncode=1, stdout="")
+    with (
+        patch("backend.integrations.testssl_adapter.shutil.which", return_value="wsl"),
+        patch("backend.integrations.testssl_adapter.subprocess.run", return_value=failed) as run_mock,
+    ):
+        assert _find_wsl_testssl() is None
+        assert run_mock.call_count == 1
+        assert run_mock.call_args.kwargs["stdin"] is subprocess.DEVNULL
+        assert run_mock.call_args.kwargs["timeout"] == 2

@@ -120,3 +120,22 @@ test('service health distinguishes lost API and database failure', async () => {
     }
   } finally { await server.close() }
 })
+
+
+test('activity history renders always-visible disabled clear filters button and multi-select controls', async () => {
+  const server = await createServer({ server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true }, appType: 'custom' })
+  try {
+    const { default: ActivityHistory } = await server.ssrLoadModule('/src/components/assessments/ActivityHistory.tsx')
+    const html = renderToStaticMarkup(React.createElement(ActivityHistory, {
+      id: 'test-assessment',
+      connection: 'Connected',
+      running: false,
+      progress: null,
+    }))
+    assert.match(html, /<button[^>]*disabled=""[^>]*>Clear filters<\/button>/)
+    assert.match(html, /aria-label="Activity level"[^>]*aria-haspopup="listbox"/)
+    assert.match(html, /aria-label="Activity phase"[^>]*aria-haspopup="listbox"/)
+    assert.match(html, /aria-label="Activity tool"[^>]*aria-haspopup="listbox"/)
+  } finally { await server.close() }
+})
