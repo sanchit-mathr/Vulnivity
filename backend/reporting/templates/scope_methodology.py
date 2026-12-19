@@ -90,8 +90,8 @@ def build_scope_methodology(data: ReportData) -> list:
     flowables.append(Spacer(1, 8))
 
     # Tools used
-    flowables.append(Paragraph("Tools Used", _H2))
-    executed_tools = [t for t in data.tools_used if t.get("status") == "executed"]
+    flowables.append(Paragraph("Recorded tool outcomes", _H2))
+    executed_tools = data.tools_used
     if executed_tools:
         tool_rows = [[_th("Tool"), _th("Purpose"), _th("Status")]]
         for t in executed_tools:
@@ -104,28 +104,13 @@ def build_scope_methodology(data: ReportData) -> list:
         tool_table.setStyle(_TABLE_STYLE)
         flowables.append(tool_table)
     else:
-        flowables.append(Paragraph("No external tools were executed during this assessment.", _BODY))
+        flowables.append(Paragraph("No tool execution records available. Participation is unknown.", _BODY))
     flowables.append(Spacer(1, 8))
 
     # Scan profile
     flowables.append(Paragraph("Scan Profile", _H2))
-    profile_descriptions = {
-        "passive": (
-            "Passive — Non-intrusive checks only. No active probing or request injection. "
-            "Header analysis, technology fingerprinting, and information disclosure detection."
-        ),
-        "standard": (
-            "Standard — Moderate active testing including endpoint enumeration, common "
-            "vulnerability checks, and authentication testing."
-        ),
-        "comprehensive": (
-            "Comprehensive — Full active assessment including fuzzing, injection testing, "
-            "authentication bypass, and business logic analysis."
-        ),
-    }
     flowables.append(Paragraph(
-        profile_descriptions.get(data.scan_profile, data.scan_profile.title()),
-        _BODY,
+        f"Requested profile: {data.scan_profile.title()}. This does not establish coverage.", _BODY,
     ))
 
     # Testing period
@@ -138,11 +123,9 @@ def build_scope_methodology(data: ReportData) -> list:
     # Limitations
     flowables.append(Paragraph("Limitations", _H2))
     flowables.append(Paragraph(
-        "This assessment was conducted within the agreed scope and time constraints. The following "
-        "limitations apply: (1) Testing was limited to the target URLs and domains listed above. "
-        "(2) Authentication-protected areas were not assessed unless credentials were explicitly "
-        "provided. (3) The passive scan profile limits active exploitation attempts. "
-        "(4) Results reflect the state of the application at the time of testing.",
+        "Scope and profile describe the request. Check execution records for actual outcomes. "
+        "Skipped, failed and unverified work leaves coverage gaps. An empty result cannot "
+        "establish the absence of vulnerabilities.",
         _BODY,
     ))
 

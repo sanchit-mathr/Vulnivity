@@ -28,13 +28,14 @@ class NetworkService:
     product: str | None
     version: str | None
     banner: str | None
+    scripts: list[dict[str, str]] = field(default_factory=list)
     discovery_source: str = "nmap"
 
 
 async def discover_network_services(
     target_url: str,
     ports: str | None = None,
-    timeout: int = 120,
+    timeout: int | None = None,
     assessment_id: str | None = None,
 ) -> tuple[list[NetworkService], str | None]:
     """
@@ -56,7 +57,8 @@ async def discover_network_services(
     if assessment_id:
         config["assessment_id"] = assessment_id
 
-    result = await adapter.execute(hostname, config=config, timeout=timeout + 10)
+    exec_timeout = (timeout + 10) if (timeout is not None and timeout > 0) else None
+    result = await adapter.execute(hostname, config=config, timeout=exec_timeout)
 
     if not result.success and not result.stdout.strip():
         return [], f"Nmap execution failed: {result.error or 'No XML output'}"
@@ -74,6 +76,7 @@ async def discover_network_services(
             product=item.get("product") or None,
             version=item.get("version") or None,
             banner=item.get("banner") or None,
+            scripts=item.get("scripts") or [],
         )
         for item in normalized
     ]

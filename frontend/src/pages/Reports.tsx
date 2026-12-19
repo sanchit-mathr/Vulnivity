@@ -1,3 +1,4 @@
+import { Link, useSearchParams } from 'react-router-dom'
 import { useEffect, useState, useCallback, useRef } from 'react'
 import {
   FileText,
@@ -9,7 +10,7 @@ import {
   ChevronDown,
   ChevronRight,
 } from 'lucide-react'
-import { api } from '../services/api'
+import { apiDate, api, downloadFile } from '../services/api'
 import type { Assessment } from '../types'
 import LoadingSpinner from '../components/common/LoadingSpinner'
 import EmptyState from '../components/common/EmptyState'
@@ -62,10 +63,10 @@ function reportTypeLabel(t: string): string {
 
 function AssessmentReportCard({
   assessment,
-  onGenerated,
+  reportRefreshKey,
 }: {
   assessment: Assessment
-  onGenerated: () => void
+  reportRefreshKey: number
 }) {
   const [reports, setReports] = useState<Report[]>([])
   const [generating, setGenerating] = useState(false)
@@ -78,6 +79,7 @@ function AssessmentReportCard({
       const res = await api.get<ReportListResponse>(
         `/reports?assessment_id=${assessment.id}`,
       )
+      setError(null)
       setReports(res.items)
       // Keep polling if any report is still in progress
       const inProgress = res.items.some(
@@ -88,7 +90,7 @@ function AssessmentReportCard({
         pollRef.current = null
       }
     } catch {
-      // silently ignore list errors
+      setError('Could not load reports. Refresh to try again.')
     }
   }, [assessment.id])
 
@@ -97,7 +99,7 @@ function AssessmentReportCard({
     return () => {
       if (pollRef.current) clearInterval(pollRef.current)
     }
-  }, [loadReports])
+  }, [loadReports, reportRefreshKey])
 
   async function generate(reportType: string) {
     setGenerating(true)
@@ -106,9 +108,7 @@ function AssessmentReportCard({
       await api.post(`/assessments/${assessment.id}/reports`, {
         report_type: reportType,
         prepared_by: 'Vulnivity',
-        classification: 'CONFIDENTIAL',
       })
-      onGenerated()
       await loadReports()
       // Poll until done
       if (!pollRef.current) {
@@ -247,10 +247,19 @@ function ReportRow({
         {!compact && (
           <span className="text-gray-500 text-xs">
             {report.generated_at
-              ? `Generated ${new Date(report.generated_at).toLocaleString()}`
-              : `Created ${new Date(report.created_at).toLocaleString()}`}
+              ? `Generated ${apiDate(report.generated_at).toLocaleString()}`
+              : `Created ${apiDate(report.created_at).toLocaleString()}`}
             {report.generated_by ? ` by ${report.generated_by}` : ''}
           </span>
+        )}
+        {report.file_hash && (
+          <details className="text-xs text-gray-400">
+            <summary className="cursor-pointer">
+              PDF {typeof report.metadata_?.size_bytes === 'number' &&
+                (report.metadata_.size_bytes / 1024).toFixed(1) + ' KiB'} / SHA-256
+            </summary>
+            <p className="break-all">{report.file_hash}</p>
+          </details>
         )}
       </div>
       <span
@@ -265,16 +274,15 @@ function ReportRow({
         {statusLabel(report.status)}
       </span>
       {report.status === 'completed' && (
-        <a
-          href={`/api/v1/reports/${report.id}/download`}
-          target="_blank"
-          rel="noopener noreferrer"
+        <button
+          onClick={() => downloadFile(`/reports/${report.id}/download`, `${report.report_type}-${report.id}.pdf`)
+            .catch(err => window.alert(err.message))}
           className="btn-primary text-xs flex items-center gap-1 py-1 px-2"
           title="Download PDF"
         >
           <Download size={12} />
           PDF
-        </a>
+        </button>
       )}
       {(report.status === 'failed' || report.status === 'completed') && (
         <button
@@ -295,15 +303,30 @@ export default function Reports() {
   const [assessments, setAssessments] = useState<Assessment[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [refreshKey, setRefreshKey] = useState(0)
+  const [reportRefreshKey, setReportRefreshKey] = useState(0)
 
+  const [params] = useSearchParams()
+  const selected = params.get('assessment_id')
   useEffect(() => {
-    api
-      .get<{ items: Assessment[]; total: number }>('/assessments?limit=200')
-      .then((res) => setAssessments(res.items))
-      .catch(() => setError('Failed to load assessments'))
-      .finally(() => setLoading(false))
-  }, [refreshKey])
+    let active = true
+    setLoading(true)
+    setError(null)
+    async function load() {
+      if (selected) return [await api.get<Assessment>('/assessments/' + encodeURIComponent(selected))]
+      const rows: Assessment[] = []
+      while (active) {
+        const page = await api.get<{ items: Assessment[]; total: number }>(
+          '/assessments?limit=200&skip=' + rows.length)
+        rows.push(...page.items)
+        if (!page.items.length || rows.length >= page.total) break
+      }
+      return rows
+    }
+    load().then(rows => { if (active) setAssessments(rows) })
+      .catch(() => { if (active) setError('Failed to load assessments') })
+      .finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [selected])
 
   if (loading) {
     return (
@@ -328,13 +351,19 @@ export default function Reports() {
         <h1 className="text-xl font-semibold text-white">Reports</h1>
         <button
           className="btn-secondary text-sm flex items-center gap-1.5"
-          onClick={() => setRefreshKey((k) => k + 1)}
+          onClick={() => setReportRefreshKey((k) => k + 1)}
         >
           <RefreshCw size={14} />
           Refresh
         </button>
       </div>
 
+      {selected && assessments.length === 1 && (
+        <nav className="flex gap-4 text-sm text-accent">
+          <Link to={'/assessments/' + assessments[0].id}>Back to assessment</Link>
+          <Link to="/reports">All reports</Link>
+        </nav>
+      )}
       {assessments.length === 0 ? (
         <EmptyState
           icon={FileText}
@@ -347,7 +376,7 @@ export default function Reports() {
             <AssessmentReportCard
               key={a.id}
               assessment={a}
-              onGenerated={() => setRefreshKey((k) => k + 1)}
+              reportRefreshKey={reportRefreshKey}
             />
           ))}
         </div>

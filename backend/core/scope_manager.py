@@ -5,8 +5,8 @@ Every scanner adapter MUST call this before executing any network request.
 
 import ipaddress
 import logging
-import socket
-from urllib.parse import urlparse
+import posixpath
+from urllib.parse import unquote, urlsplit
 
 logger = logging.getLogger("Vulnivity.core.scope_manager")
 
@@ -42,7 +42,10 @@ class ScopeManager:
                 continue
 
             if scope_type == "exclusion" or not is_allowed:
-                self._excluded_hosts.add(value.lower())
+                if value.startswith("/"):
+                    self._excluded_paths.append(value)
+                else:
+                    self._excluded_hosts.add(value.lower().rstrip("."))
                 continue
 
             if scope_type == "domain":
@@ -67,7 +70,13 @@ class ScopeManager:
         Raise ScopeValidationError if the URL is not within the authorized scope.
         This checks scheme, hostname, and path exclusions.
         """
-        parsed = urlparse(url.strip())
+        try:
+            parsed = urlsplit(url.strip())
+            _ = parsed.port
+        except ValueError as exc:
+            raise ScopeValidationError("Malformed URL") from exc
+        if parsed.username is not None or "\\" in url or any(c.isspace() for c in url):
+            raise ScopeValidationError("Invalid URL or embedded credentials")
 
         # Scheme validation
         if parsed.scheme not in ("http", "https"):
@@ -75,7 +84,7 @@ class ScopeManager:
                 f"Unsupported URL scheme '{parsed.scheme}'. Only http and https are permitted."
             )
 
-        hostname = (parsed.hostname or "").lower()
+        hostname = (parsed.hostname or "").lower().rstrip(".")
         if not hostname:
             raise ScopeValidationError(f"Could not extract hostname from URL: {url}")
 
@@ -85,6 +94,12 @@ class ScopeManager:
 
         # Path exclusions
         path = parsed.path or "/"
+        decoded = unquote(path)
+        if "%" in decoded or "\\" in decoded or ".." in decoded.split("/") or "//" in decoded:
+            raise ScopeValidationError("Ambiguous URL path")
+        path = posixpath.normpath(decoded) + ("/" if decoded.endswith("/") and decoded != "/" else "")
+        if self._allowed_paths and not any(path.startswith(prefix) for prefix in self._allowed_paths):
+            raise ScopeValidationError("Path outside authorized scope")
         for excl_path in self._excluded_paths:
             if path.startswith(excl_path):
                 raise ScopeValidationError(
@@ -100,17 +115,15 @@ class ScopeManager:
         if hostname in self._allowed_hosts:
             return  # Authorized
 
-        # Resolve and check IP
+        # DNS aliases never inherit authorization from a shared IP.
         try:
-            resolved_ip = ipaddress.ip_address(socket.gethostbyname(hostname))
-            for allowed_ip in self._allowed_ips:
-                if resolved_ip == allowed_ip:
-                    return
-            for cidr in self._allowed_cidrs:
-                if resolved_ip in cidr:
-                    return
-        except (socket.gaierror, OSError):
-            logger.warning("Could not resolve hostname for scope check: %s", hostname)
+            address = ipaddress.ip_address(hostname)
+        except ValueError:
+            address = None
+        if address is not None and (address in self._allowed_ips or any(
+            address in network for network in self._allowed_cidrs
+        )):
+            return
 
         raise ScopeValidationError(
             f"Host '{hostname}' is not in the authorized scope for this assessment."

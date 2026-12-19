@@ -1,13 +1,18 @@
 """Unit tests for the finding normalizer."""
 
+from datetime import UTC
+
 import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from backend.core.finding_normalizer import (
+    NormalizedFinding,
+    persist_finding,
+    persist_findings_batch,
+)
 from backend.database.database import Base
-from backend.core.finding_normalizer import NormalizedFinding, persist_finding, persist_findings_batch
-from backend.database.models import Assessment, ScanProfile, Environment, AssessmentStatus
-
+from backend.database.models import Assessment, AssessmentStatus, Environment, ScanProfile
 
 _ENGINE = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
 _Session = async_sessionmaker(bind=_ENGINE, class_=AsyncSession, expire_on_commit=False)
@@ -33,7 +38,7 @@ async def db():
 @pytest_asyncio.fixture
 async def assessment_id(db: AsyncSession) -> str:
     import uuid
-    from datetime import datetime, timezone
+    from datetime import datetime
     a = Assessment(
         id=str(uuid.uuid4()),
         assessment_code="TEST-001",
@@ -44,8 +49,8 @@ async def assessment_id(db: AsyncSession) -> str:
         status=AssessmentStatus.RUNNING,
         scan_profile=ScanProfile.PASSIVE,
         authorization_confirmed=True,
-        created_at=datetime.now(timezone.utc),
-        updated_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
     )
     db.add(a)
     await db.flush()

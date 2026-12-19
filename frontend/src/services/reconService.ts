@@ -46,16 +46,14 @@ export interface ReconSummary {
 }
 
 export const reconService = {
-  assets(assessment_id: string, asset_type?: string) {
-    const qs = asset_type ? `?asset_type=${encodeURIComponent(asset_type)}` : ''
-    return api.get<Asset[]>(`/assessments/${assessment_id}/assets${qs}`)
+  assets(id: string, skip: number, limit: number) {
+    return api.get<Asset[]>(`/assessments/${id}/assets?skip=${skip}&limit=${limit}`)
   },
-  endpoints(assessment_id: string, method?: string) {
-    const qs = method ? `?method=${encodeURIComponent(method)}` : ''
-    return api.get<DiscoveredEndpoint[]>(`/assessments/${assessment_id}/endpoints${qs}`)
+  endpoints(id: string, skip: number, limit: number) {
+    return api.get<DiscoveredEndpoint[]>(`/assessments/${id}/endpoints?skip=${skip}&limit=${limit}`)
   },
-  technologies(assessment_id: string) {
-    return api.get<Technology[]>(`/assessments/${assessment_id}/technologies`)
+  technologies(id: string, skip: number, limit: number) {
+    return api.get<Technology[]>(`/assessments/${id}/technologies?skip=${skip}&limit=${limit}`)
   },
   summary(assessment_id: string) {
     return api.get<ReconSummary>(`/assessments/${assessment_id}/recon-summary`)

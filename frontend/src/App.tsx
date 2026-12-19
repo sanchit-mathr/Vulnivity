@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, useEffect } from 'react'
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import Layout from './components/layout/Layout'
 import Dashboard from './pages/Dashboard'
@@ -19,6 +19,12 @@ const TOKEN_KEY = 'vulnivity_token'
 
 export default function App() {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_KEY))
+
+  useEffect(() => {
+    const expire = () => setToken(null)
+    window.addEventListener('vulnivity-session-expired', expire)
+    return () => window.removeEventListener('vulnivity-session-expired', expire)
+  }, [])
 
   function handleLogin(newToken: string) {
     localStorage.setItem(TOKEN_KEY, newToken)

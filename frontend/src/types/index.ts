@@ -100,6 +100,8 @@ export interface Finding {
   finding_code: string
   title: string
   description: string | null
+  derived_fields?: string[]
+  severity_rationale: string | null
   vulnerability_type: string | null
   severity: Severity
   cvss_version: string | null
@@ -139,6 +141,15 @@ export interface SeverityStats {
 }
 
 export interface ToolStatus {
+  error_code?: string | null
+  readiness?: {
+    installation: 'not_installed' | 'installed' | 'configuration_invalid'
+    error_code?: string | null
+    readable: boolean
+    runtime: string
+    connectivity: string
+    assessment: string
+  }
   name: string
   executable: string
   available: boolean

@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import logging
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, status
-from fastapi.responses import StreamingResponse
+from fastapi.responses import Response
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -15,6 +16,9 @@ from backend.api.schemas.report_schemas import (
     ReportListResponse,
     ReportResponse,
 )
+from backend.config import settings
+from backend.core.event_manager import EventManager
+from backend.core.settings_service import get_effective_settings
 from backend.database.database import get_db
 from backend.database.models import Assessment, Report, ReportStatus
 from backend.reporting.report_generator import generate_report
@@ -45,24 +49,30 @@ async def create_report(
     if result.scalar_one_or_none() is None:
         raise HTTPException(status_code=404, detail="Assessment not found")
 
+    defaults = await get_effective_settings(db)
     try:
         report = await generate_report(
             db=db,
             assessment_id=assessment_id,
             report_type=payload.report_type,
             prepared_by=payload.prepared_by,
-            classification=payload.classification,
+            classification=(payload.classification if "classification" in payload.model_fields_set
+                            else defaults["report_classification"]),
+            organization_override=defaults["report_organization"] or None,
+        )
+        await EventManager(db, report.assessment_id).log(
+            "report_generated", f"Generated {report.report_code} version {report.report_version}"
         )
         await db.commit()
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         await db.commit()  # commit the FAILED status update
-        logger.error("Report generation error: %s", exc, exc_info=True)
+        logger.error("code=REPORTS-500 operation=generation exception=%s", type(exc).__name__)
         raise HTTPException(
             status_code=500,
-            detail=f"Report generation failed: {exc}",
-        )
+            detail="Report generation failed. Review server diagnostics.",
+        ) from exc
 
     return ReportResponse.model_validate(report)
 
@@ -112,7 +122,7 @@ async def get_report(
 async def download_report(
     report_id: str,
     db: AsyncSession = Depends(get_db),
-) -> StreamingResponse:
+) -> Response:
     result = await db.execute(select(Report).where(Report.id == report_id))
     report = result.scalar_one_or_none()
     if report is None:
@@ -127,24 +137,15 @@ async def download_report(
     if not report.file_path:
         raise HTTPException(status_code=404, detail="Report file path not recorded")
 
-    path = Path(report.file_path)
-    if not path.exists():
-        raise HTTPException(status_code=404, detail="Report file not found on disk")
-
-    def _iter_file():
-        with open(path, "rb") as fh:
-            while chunk := fh.read(65536):
-                yield chunk
-
-    filename = path.name
-    return StreamingResponse(
-        _iter_file(),
-        media_type="application/pdf",
-        headers={
-            "Content-Disposition": f'attachment; filename="{filename}"',
-            "Content-Length": str(path.stat().st_size),
-        },
-    )
+    path = Path(report.file_path).resolve()
+    if not path.is_relative_to(settings.reports_dir.resolve()) or not path.is_file():
+        raise HTTPException(404, "Report unavailable")
+    data = path.read_bytes()
+    if report.file_hash and hashlib.sha256(data).hexdigest() != report.file_hash:
+        raise HTTPException(409, "Report integrity check failed")
+    return Response(data, media_type="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="{path.name}"',
+    })
 
 
 # ---------------------------------------------------------------------------
@@ -176,15 +177,18 @@ async def regenerate_report(
             classification=classification,
             organization_override=organization_override,
         )
+        await EventManager(db, new_report.assessment_id).log(
+            "report_generated", f"Generated {new_report.report_code} version {new_report.report_version}"
+        )
         await db.commit()
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     except Exception as exc:
         await db.commit()
-        logger.error("Report regeneration error: %s", exc, exc_info=True)
+        logger.error("code=REPORTS-500 operation=regeneration exception=%s", type(exc).__name__)
         raise HTTPException(
             status_code=500,
-            detail=f"Report regeneration failed: {exc}",
-        )
+            detail="Report regeneration failed. Review server diagnostics.",
+        ) from exc
 
     return ReportResponse.model_validate(new_report)

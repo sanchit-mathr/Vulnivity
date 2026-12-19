@@ -74,10 +74,32 @@ def build_executive_summary(data: ReportData) -> list:
         f"This {('executive summary' if data.report_type == 'executive_summary' else 'full technical')} "
         f"report presents the findings of a web application security assessment conducted against "
         f"<b>{data.target_url}</b> on behalf of <b>{data.organization}</b>. "
-        f"The assessment was performed under assessment code <b>{data.assessment_code}</b> using "
-        f"the <b>{data.scan_profile}</b> scan profile in a <b>{data.environment}</b> environment.",
+        f"Assessment <b>{data.assessment_code}</b> requested the <b>{data.scan_profile}</b> "
+        f"profile in a <b>{data.environment}</b> environment.",
         _BODY,
     ))
+
+    flowables.append(Paragraph("Execution coverage", _H2))
+    flowables.append(Paragraph(
+        "Finding counts do not establish coverage. A returned result alone does not "
+        "confirm successful execution. Historical job states may lack tool evidence.", _BODY,
+    ))
+    from xml.sax.saxutils import escape
+    if not data.phase_summary:
+        flowables.append(Paragraph("No phase records available. Coverage unknown.", _BODY))
+    for phase in data.phase_summary:
+        state = phase["status"]
+        label = getattr(state, "value", state)
+        flowables.append(Paragraph(escape(f"{phase['module']} — {label}"), _BODY))
+        if phase.get("result_summary"):
+            flowables.append(Paragraph(escape(phase["result_summary"]), _BODY))
+        if phase.get("error_code"):
+            flowables.append(Paragraph(escape(phase["error_code"] + " — " +
+                                              (phase.get("error") or "Review job history.")), _BODY))
+    if not data.tools_used:
+        flowables.append(Paragraph("Tool participation unknown. No execution records available.", _BODY))
+    for tool in data.tools_used:
+        flowables.append(Paragraph(escape(f"{tool['name']} — {tool['status']}"), _BODY))
 
     # What was assessed
     flowables.append(Paragraph("Scope Summary", _H2))
@@ -85,21 +107,19 @@ def build_executive_summary(data: ReportData) -> list:
     for e in data.scope_entries[:10]:
         label = "✓ In-Scope" if e.get("allowed") else "✗ Excluded"
         target_items.append(Paragraph(
-            f"• {e.get('value', '')} ({e.get('type', '')}) — {label}",
+            escape(f"• {e.get('value', '')} ({e.get('type', '')}) — {label}"),
             _BULLET,
         ))
     if not target_items:
-        target_items.append(Paragraph(f"• {data.target_url}", _BULLET))
+        target_items.append(Paragraph(escape(f"• {data.target_url}"), _BULLET))
     flowables.extend(target_items)
     flowables.append(Spacer(1, 6))
 
     # Methodology
     flowables.append(Paragraph("Methodology", _H2))
     flowables.append(Paragraph(
-        "The assessment followed a structured methodology aligned with OWASP Testing Guide v4 and "
-        "the applicable OWASP Top 10 categories. Testing phases included: reconnaissance and "
-        "asset discovery, endpoint enumeration, technology fingerprinting, automated vulnerability "
-        "scanning, manual validation, and evidence collection.",
+        "Coverage reflects the recorded job states above. Skipped and failed phases leave gaps. "
+        "Findings include potential issues. Check each finding's validation status before treating it as confirmed.",
         _BODY,
     ))
 
@@ -127,7 +147,7 @@ def build_executive_summary(data: ReportData) -> list:
             Paragraph(str(count), _BODY),
         ])
 
-    sev_table = Table(sev_rows, colWidths=[6 * cm, 3 * cm], hAlign="LEFT")
+    sev_table = Table(sev_rows, splitByRow=0, colWidths=[6 * cm, 3 * cm], hAlign="LEFT")
     style_cmds = [
         ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1A1A2E")),
         ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, LIGHT_BG]),

@@ -1,97 +1,39 @@
-# Vulnivity Implementation Plan
+# Vulnivity Implementation & Transformation Plan
+
+> Authoritative product direction: [VULNIVITY_VISION.md](VULNIVITY_VISION.md).
+> Target and evolution architecture: [TO_BE_ARCHITECTURE.md](TO_BE_ARCHITECTURE.md) · [TRANSITION_ARCHITECTURE.md](TRANSITION_ARCHITECTURE.md).
+
+## 1. Current AS-IS Implementation Matrix
+
+| Area | Source evidence | Verification status & known limits |
+| --- | --- | --- |
+| Local application, packaging & config | [FastAPI lifespan](../backend/main.py), [config.py](../backend/config.py), [config/tool_config.yaml](../config/tool_config.yaml) | Verified in local startup and tests. Phase `T1` resolved missing `requests`/`packaging` declarations, `.env.example` `CORS_ORIGINS` format, and dual `tool_config.yaml` drift. |
+| Assessment, scope & authorization | [assessments.py](../backend/api/routes/assessments.py), [scope.py](../backend/api/routes/scope.py), [scope_manager.py](../backend/core/scope_manager.py) | Implemented & verified with [workflow tests](../backend/tests/integration/test_assessment_workflow.py). `PAUSED`/`ARCHIVED` enum values have no runtime transitions yet. |
+| Orchestration, progress & recovery | [orchestrator.py](../backend/core/orchestrator.py), [job_manager.py](../backend/core/job_manager.py), [progress.py](../backend/api/routes/progress.py) | Sequential 8-phase runner verified locally. Secondary discovered assets are not yet fed into Phases 3–6 (`T2`); selective stage execution planned (`T3`). |
+| External tool adapters | [integrations/](../backend/integrations/), [SCANNER_INTEGRATIONS.md](SCANNER_INTEGRATIONS.md) | Adapters & parsers exist with mocked/CLI-version tests; live external scanner execution remains operationally unverified in sandboxed runs. |
+| Native checks & TLS inspection | [vulnerability_assessment/](../backend/modules/vulnerability_assessment/), [tls_assessment.py](../backend/modules/vulnerability_assessment/tls_assessment.py) | Headers, cookies, CORS, redirects, info disclosure, and native Python `ssl` TLS fallback implemented and tested. |
+| CVE intelligence | [cve.py](../backend/api/routes/cve.py), [version_matcher.py](../backend/modules/cve_intelligence/version_matcher.py) | Phase `T1` fixed `CVEMatch.cve_severity` `AttributeError` in orchestrator. NVD CPE version-range matching (`_version_lte`) activation planned in `T4`; treat matches as unconfirmed leads. |
+| Findings, evidence & PDFs | [findings.py](../backend/api/routes/findings.py), [evidence.py](../backend/api/routes/evidence.py), [reports.py](../backend/api/routes/reports.py) | Implemented & verified locally (auto-evidence, redaction, ZAP JSON import, Executive & Technical PDFs). `Observation` consolidation planned (`T4`). |
+| Manual workspace & auth profiles | — | Planned (`T5` HTTP repeater/Burp interop; `T6` authenticated session profiles & targeted retesting). |
+| Future AI layer | — | Explicitly deferred and excluded from core dependencies (`ADR-007`). |
 
 ---
 
-## Phase 1: Foundation — COMPLETED ✅
-Backend, database models, FastAPI routes, React scaffold, dashboard, assessment CRUD.
-21/21 tests.
+## 2. Vision-Alignment Transformation Roadmap (Wave 2)
+
+| Phase | Title | Status |
+| --- | --- | --- |
+| **PHASE-T1** | Foundation Hardening, Packaging & Silent-Defect Remediation | **IMPLEMENTED (Pending UAT)** |
+| **PHASE-T2** | Canonical Attack Surface Model & Multi-Asset Pipeline | Planned |
+| **PHASE-T3** | Composable Workflows, Policy Engine & Explicit Test Catalog | Planned |
+| **PHASE-T4** | Observation Correlation, CVE Range Matching & Evidence Lineage | Planned |
+| **PHASE-T5** | Manual Investigation Workspace & Proxy Interoperability | Planned |
+| **PHASE-T6** | Authenticated Testing, Targeted Retesting & Enhanced Reporting | Planned |
 
 ---
 
-## Phase 2: Scope and Assessment Management — COMPLETED ✅
-ScopeManager, TargetValidator, background JobManager, Orchestrator with 8-phase sequencing,
-per-phase commits, progress polling, WebSocket stream, job cancellation, stale job recovery,
-rate limiting middleware, token-bucket scan limiter.
-50/50 tests.
+## 3. Historical Wave-1 Milestones (Pre-Vision Stabilization)
 
----
-
-## Phase 3: Reconnaissance and Mapping — COMPLETED ✅
-
-| Component | Status |
-|-----------|--------|
-| Base adapter interface (BaseScannerAdapter) | ✅ |
-| httpx adapter (CLI + Python fallback) | ✅ |
-| Subfinder adapter (JSONL + plaintext parsing) | ✅ |
-| Nmap adapter (XML parsing, conservative defaults) | ✅ |
-| Katana adapter (JSONL + dedup) | ✅ |
-| Technology detection (28 signatures, header + body + tool output) | ✅ |
-| Live host detection (CLI→fallback chain) | ✅ |
-| Subdomain discovery (scope-validated candidates) | ✅ |
-| Network service discovery (nmap) | ✅ |
-| Endpoint mapper (robots.txt + sitemap.xml + Katana) | ✅ |
-| Result normalizer (asset/endpoint/technology persistence) | ✅ |
-| Reconnaissance API routes | ✅ |
-| Reconnaissance frontend page (assets/endpoints/technologies tabs) | ✅ |
-| Live-tested against ginandjuice.shop and google-gruyere.appspot.com | ✅ |
-| 90/90 tests | ✅ |
-
----
-
-## Phase 4: Configuration and Vulnerability Assessment — COMPLETED ✅
-
-| Component | Status |
-|-----------|--------|
-| Security header checks (13 rules: HSTS, CSP, XFO, XCTO, Referrer, Permissions) | ✅ |
-| Cookie attribute checks (HttpOnly, Secure, SameSite — 4 rules) | ✅ |
-| CORS misconfiguration checks (4 rules — arbitrary origin, null, wildcard+creds) | ✅ |
-| Open redirect checks (URL parameters, HTTP→HTTPS enforcement) | ✅ |
-| Information disclosure checks (sensitive paths, stack traces, debug headers) | ✅ |
-| Finding normalizer (dedup, finding_code sequence, severity mapping) | ✅ |
-| Phase 4 wired into orchestrator | ✅ |
-| Findings page rebuilt (expandable rows, evidence display, inline validation) | ✅ |
-| Live-tested: 5 real findings from ginandjuice.shop in 26 seconds | ✅ |
-| 118/118 tests | ✅ |
-
-**Phase 4 continuation pending:** ZAP and Nuclei adapter integration.
-
----
-
-## Phase 5: CVE Intelligence and Manual Validation — NEXT
-
-Tasks:
-- [ ] NVD CVE client (cached, offline-capable with local JSON store)
-- [ ] CISA KEV integration
-- [ ] Version matching engine (component version → CVE affected ranges)
-- [ ] Manual finding creation UI
-- [ ] Evidence file upload and management
-- [ ] Finding detail page (full view, edit all fields)
-- [ ] Retest workflow
-
----
-
-## Phase 6: Reporting — COMPLETED ✅
-
-| Component | Status |
-|-----------|--------|
-| ReportLab PDF engine | ✅ |
-| Executive Summary PDF | ✅ |
-| Full Technical VAPT PDF (13 sections) | ✅ |
-| Evidence embedding | ✅ |
-| Report versioning + download | ✅ |
-| Report API routes (generate, list, get, download, regenerate) | ✅ |
-
----
-
-## Phase 7: Testing and Hardening — COMPLETED ✅
-
-| Component | Status |
-|-----------|--------|
-| Security test: SSRF protection via scope manager | ✅ |
-| Security test: command injection prevention (no shell=True) | ✅ |
-| Security test: path traversal in evidence manager | ✅ |
-| Unit test: PDF generator (executive_summary + full_technical) | ✅ |
-| docs/IMPLEMENTATION_PLAN.md updated | ✅ |
-| README.md project status table updated | ✅ |
-| docs/API.md reports endpoints documented | ✅ |
-| 209 tests passing | ✅ |
+The following notes record earlier Wave-1 stabilization milestones preserved for historical reference:
+- **Wave-1 Phases 1–4 (`ea4cf98`):** Initial FastAPI/React scaffold, ScopeManager, JobManager, Recon modules, native config checks, Findings UI.
+- **Wave-1 Phases 5–8 (`31d4fb0`–`7072005`):** ReportLab PDFs, security hardening tests, Nmap `-sC`, Nuclei `-tags`/`-jsonl`, Katana `-jsonl`/forms, `httpx` header normalization, `tls_assessment.py`, `dns_discovery.py`, `scan_profile_loader.py`, `tool_config_loader.py`, and ZAP `8090` separation.

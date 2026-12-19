@@ -1,11 +1,10 @@
 """Unit tests for the technology detection module."""
 
-import pytest
 from backend.modules.reconnaissance.technology_detection import (
-    detect_from_headers,
-    detect_from_body,
-    detect_from_httpx_output,
     deduplicate,
+    detect_from_body,
+    detect_from_headers,
+    detect_from_httpx_output,
 )
 
 

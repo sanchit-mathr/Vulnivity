@@ -3,6 +3,7 @@ Vulnivity application configuration.
 All settings are loaded from environment variables or a .env file.
 """
 
+import secrets
 from pathlib import Path
 from typing import Literal
 
@@ -21,10 +22,18 @@ class Settings(BaseSettings):
 
     # Application
     app_name: str = "Vulnivity"
-    app_host: str = "127.0.0.1"
-    app_port: int = 8080
+    app_host: str = "::1"
+    app_port: int = 8000
+    frontend_port: int = 5173
     debug: bool = False
-    secret_key: str = "dev-secret-key-change-in-production"
+    secret_key: str = ""
+
+    @field_validator("secret_key")
+    @classmethod
+    def private_signing_key(cls, value: str) -> str:
+        if value.strip() in {"", "dev-secret-key-change-in-production", "change-this-to-a-long-random-secret-key"}:
+            return secrets.token_urlsafe(48)
+        return value
 
     # Database
     database_url: str = f"sqlite+aiosqlite:///{BASE_DIR}/data/database/vulnivity.db"
@@ -45,7 +54,7 @@ class Settings(BaseSettings):
     # Scan defaults
     default_scan_profile: Literal["passive", "standard", "comprehensive"] = "passive"
     max_concurrent_jobs: int = 2
-    max_scan_duration_seconds: int = 3600
+    max_scan_duration_seconds: int = 0
     request_rate_limit: int = 10
     max_crawl_depth: int = 3
     max_discovered_urls: int = 500
@@ -70,7 +79,7 @@ class Settings(BaseSettings):
 
     # ZAP daemon settings
     ZAP_API_KEY: str = ""
-    ZAP_PORT: int = 8080
+    ZAP_PORT: int = 8090
 
     # CVE intelligence
     nvd_api_key: str = ""

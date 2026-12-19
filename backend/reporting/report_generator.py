@@ -10,22 +10,26 @@ from __future__ import annotations
 import hashlib
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.config import settings
 from backend.database.models import Assessment, Report, ReportStatus, ReportType
-from backend.reporting.report_data import build_report_data
 from backend.reporting.pdf_generator import generate_pdf
+from backend.reporting.report_data import build_report_data
 from backend.reporting.report_validator import ValidationError, validate_report
+
+if TYPE_CHECKING:
+    from backend.reporting.report_data import ReportData
 
 logger = logging.getLogger("Vulnivity.reporting.report_generator")
 
 
-def validate_report_data(report_data: "ReportData", report_type: str) -> None:  # type: ignore[name-defined]
+def validate_report_data(report_data: ReportData, report_type: str) -> None:
     """
     Validate report data before PDF generation.
     Raises ValidationError if critical data is missing.
@@ -39,14 +43,13 @@ def validate_report_data(report_data: "ReportData", report_type: str) -> None:  
 async def _next_report_version(db: AsyncSession, assessment_id: str, report_type: str) -> int:
     """Return the next version number for this assessment+type combination."""
     result = await db.execute(
-        select(Report)
+        select(func.max(Report.report_version))
         .where(
             Report.assessment_id == assessment_id,
             Report.report_type == report_type,
         )
     )
-    existing = result.scalars().all()
-    return len(existing) + 1
+    return (result.scalar_one() or 0) + 1
 
 
 async def generate_report(
@@ -79,10 +82,10 @@ async def generate_report(
     # Validate report type
     try:
         report_type_enum = ReportType(report_type)
-    except ValueError:
+    except ValueError as exc:
         raise ValueError(
             f"Invalid report_type '{report_type}'. Must be 'executive_summary' or 'full_technical'."
-        )
+        ) from exc
 
     # Create pending Report record
     report_id = str(uuid.uuid4())
@@ -127,7 +130,7 @@ async def generate_report(
         # Determine output path
         reports_dir = settings.reports_dir / assessment.assessment_code
         reports_dir.mkdir(parents=True, exist_ok=True)
-        filename = f"{report_code}_v{version}.pdf"
+        filename = f"{report_code}_v{version}_{report_id}.pdf"
         output_path = reports_dir / filename
 
         # Generate PDF
@@ -148,7 +151,13 @@ async def generate_report(
         # Update record
         report.file_path = str(output_path)
         report.file_hash = file_hash
-        report.generated_at = datetime.now(timezone.utc)
+        report.metadata_ = {
+            **(report.metadata_ or {}),
+            "size_bytes": len(pdf_bytes),
+            "content_type": "application/pdf",
+            "finding_counts": report_data.finding_counts,
+        }
+        report.generated_at = datetime.now(UTC)
         report.status = ReportStatus.COMPLETED
         await db.flush()
 
@@ -159,11 +168,11 @@ async def generate_report(
         return report
 
     except Exception as exc:
-        logger.error("Report generation failed for %s: %s", assessment_id, exc, exc_info=True)
+        logger.error("code=REPORTS-500 assessment=%s exception=%s", assessment_id, type(exc).__name__)
         report.status = ReportStatus.FAILED
         report.metadata_ = {
             **(report.metadata_ or {}),
-            "error": str(exc),
+            "error": "Report generation failed. Review server diagnostics.",
         }
         await db.flush()
         raise

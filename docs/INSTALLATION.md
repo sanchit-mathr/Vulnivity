@@ -1,132 +1,70 @@
-# Vulnivity Installation Guide
+# Installation and first sign-in
 
-## Requirements
+## Prepare a clean Windows checkout
 
-| Component | Minimum Version |
-|-----------|----------------|
-| Python    | 3.12            |
-| Node.js   | 18              |
-| npm       | 9               |
-| Git       | 2.x             |
-
-## Windows Installation
-
-### 1. Clone or place the project
+Use Python 3.12, Node.js with npm and PowerShell. Use Node 22 or newer for the current dependency set. Confirm that the current terminal resolves the expected interpreters.
 
 ```powershell
-git clone <repository-url>
-cd Vulnivity
+python --version
+node --version
+npm --version
+Test-Path .\start.ps1
+Test-Path .\scripts\setup_windows.ps1
 ```
 
-### 2. Run the setup script
+Both path checks should return `True`. If either fails, check the [workspace layout](../WORKSPACE_README.md) and revision. If the checkout already contains assessment data, stop the app and back up the configured database and artifact directories together before setup or normal startup.
 
 ```powershell
 .\scripts\setup_windows.ps1
 ```
 
-The script will:
-- Create a Python virtual environment (`.venv`)
-- Install all Python dependencies
-- Install all Node.js dependencies
-- Initialize the SQLite database
-- Copy `.env.example` to `.env`
+The script creates or reuses `.venv`, installs Python requirements and frontend packages, initializes the database and seeds missing defaults. It copies `.env.example` if `.env` is absent. Initialization runs **before** that copy. For a custom database, prepare the root `.env` before setup and check the initialization path. Keep that output private.
 
-### 3. Start the application
+## Check the configuration
 
-Open two terminal windows.
+| Root setting | Usual value | Why it matters |
+| --- | --- | --- |
+| `APP_HOST` | `::1` | API loopback. The launcher also accepts `127.0.0.1`. |
+| `APP_PORT` | `8000` | Direct API and Vite proxy destination |
+| `FRONTEND_PORT` | `5173` | Browser address on IPv4 loopback |
+| `ZAP_PORT` | `8090` | Must differ from both application ports (`APP_PORT` and `FRONTEND_PORT`) |
+| `DATABASE_URL` | `sqlite+aiosqlite:///./data/database/vulnivity.db` | Persistent database in the example configuration |
+| `EVIDENCE_DIR`, `REPORTS_DIR`, `LOGS_DIR` | `data/evidence`, `data/reports`, `data/logs` | Separate files that a database backup alone omits |
 
-**Terminal 1 — Backend (port 8080 — port 8000 may be used by other services):**
-```powershell
-.\.venv\Scripts\python.exe scripts\run_local.py --port 8080 --reload
+`.env.example` defines `CORS_ORIGINS` as a JSON array matching the pinned `pydantic-settings` parser:
+
+```dotenv
+CORS_ORIGINS=["http://localhost:5173","http://127.0.0.1:5173"]
 ```
 
-**Terminal 2 — Frontend:**
-```powershell
-cd frontend
-npm run dev
-```
+Check the shell environment for overrides if the printed addresses differ. Keep `CORS_ORIGINS` consistent with the browser origin when changing ports. Use a private signing secret. Placeholder secrets can be replaced at runtime, which can invalidate sessions on restart.
 
-### 4. Open the application
+## Verify in two steps
 
-Navigate to `http://127.0.0.1:5173` in your browser.
+1. Run `.\start.ps1 -Check`. Expect direct API and database health, proxied health, a frontend entry check and `STARTUP-READY`. The process then exits. It uses temporary storage and leaves no running UI to sign into.
+2. Run `.\start.ps1` or `.\start.ps1 -NoBrowser`. Normal startup applies migrations and handles stale jobs against configured storage. Wait for the printed URL. Open it manually if needed.
 
----
+On a fresh database the development sign-in is `admin` with password `vulnivity`. A stored `admin_password` takes precedence. This shared fallback is a reason to use isolated, nonsensitive data. Read the [access limits](SECURITY_MODEL.md) before importing records.
 
-## Linux Installation
+Open Assessments, refresh and confirm the page still loads. Stop both services with Ctrl+C in the launcher terminal. See [startup diagnostics](TROUBLESHOOTING.md) if a step fails.
 
-```bash
-bash scripts/setup_linux.sh
-```
+## Separate development terminals
 
-Then start the application:
+For backend reload, stop the combined launcher first. Run `.\.venv\Scripts\python.exe scripts\run_local.py --reload` from the root and `npm run dev` from `frontend` in a second terminal. Stop each separately.
 
-```bash
-# Terminal 1 — Backend
-.venv/bin/python scripts/run_local.py --reload
+On Linux, review and run `bash scripts/setup_linux.sh` from the root, then use `.venv/bin/python scripts/run_local.py --reload` and the same frontend command in separate terminals. The Windows launcher checks described above apply to the combined PowerShell workflow.
 
-# Terminal 2 — Frontend
-cd frontend && npm run dev
-```
+## Configuration source and tool inventory
 
----
+The current React Router dependency requires Node 20 or newer. Use Node 22 or newer for this guide. Inspect the [tool inventory](SCANNER_INTEGRATIONS.md) after installing the application dependencies.
 
-## Environment Configuration
+The backend reads the root `.env` through [Settings](../backend/config.py).
+Environment variables can override file values. Use `FRONTEND_PORT` to change
+the browser port. The current [Vite configuration](../frontend/vite.config.ts)
+reads `APP_HOST`, `APP_PORT` and `FRONTEND_PORT`. For a custom CORS list, use
+a JSON array of origins in `.env`. Keep the default loopback binding.
 
-Copy `.env.example` to `.env` and edit as needed.
-
-Key settings:
-
-```bash
-# Secret key — change this in production
-SECRET_KEY=change-this-to-a-long-random-secret-key
-
-# Default scan rate limit
-REQUEST_RATE_LIMIT=10
-
-# Maximum concurrent scan jobs
-MAX_CONCURRENT_JOBS=2
-```
-
----
-
-## Installing External Security Tools
-
-Vulnivity will work without any external tools installed — missing tools are reported as
-"Not installed" and the related assessment modules are marked "Not Assessed" rather than
-silently failing.
-
-### Windows
-
-| Tool       | Installation                                                  |
-|------------|---------------------------------------------------------------|
-| Nmap       | https://nmap.org/download.html — Windows installer           |
-| Nuclei     | https://github.com/projectdiscovery/nuclei/releases          |
-| Subfinder  | https://github.com/projectdiscovery/subfinder/releases       |
-| httpx      | https://github.com/projectdiscovery/httpx/releases           |
-| Katana     | https://github.com/projectdiscovery/katana/releases          |
-| OWASP ZAP  | https://www.zaproxy.org/download/ — requires Java            |
-| testssl.sh | Requires WSL2 (see WSL2 section below)                       |
-
-### WSL2 for testssl.sh
-
-```bash
-# In WSL2 Ubuntu terminal
-sudo apt-get install testssl.sh
-```
-
-Then set `TESTSSL_EXECUTABLE=/usr/bin/testssl.sh` in your `.env` file.
-
----
-
-## Running Tests
-
-```powershell
-# Backend tests
-.\.venv\Scripts\python.exe -m pytest backend/tests/ -v
-
-# Frontend type-check
-cd frontend && npx tsc --noEmit
-
-# Frontend build test
-cd frontend && npm run build
-```
+In a disposable Linux checkout with dependencies installed, run an isolated
+startup check from the repository root with
+`.venv/bin/python scripts/start_local.py --check`. The launcher checks direct
+and proxied HTTP responses using temporary SQLite and artifact directories.

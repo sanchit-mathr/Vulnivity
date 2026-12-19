@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useSearchParams, Link } from 'react-router-dom'
 import { Search, Bug, ChevronDown, ChevronRight, Plus } from 'lucide-react'
+import { apiDate } from '../services/api'
 import { findingService } from '../services/findingService'
 import type { Finding, Severity, ValidationStatus } from '../types'
 import SeverityBadge from '../components/common/SeverityBadge'
@@ -12,6 +13,19 @@ export default function Findings() {
   const [searchParams] = useSearchParams()
   const assessmentFilter = searchParams.get('assessment_id') ?? undefined
 
+  return <ReviewList key={assessmentFilter} assessmentFilter={assessmentFilter} />
+}
+
+const pageSize = 50
+
+function ReviewList({ assessmentFilter }: { assessmentFilter?: string }) {
+  const [page, setPage] = useState(0)
+  const [total, setTotal] = useState(0)
+  const [filters, setFilters] = useState({ category: '', source: '', asset: '', endpoint: '' })
+  const [failed, setFailed] = useState(false)
+  const [reload, refresh] = useState(0)
+  const [saving, setSaving] = useState(false)
+  const [saveFailed, setSaveFailed] = useState(false)
   const [findings, setFindings] = useState<Finding[]>([])
   const [loading, setLoading] = useState(true)
   const [search, setSearch] = useState('')
@@ -21,33 +35,42 @@ export default function Findings() {
 
   useEffect(() => {
     setLoading(true)
-    findingService
-      .list({
+    setFailed(false)
+    let current = true
+    const timer = setTimeout(() => {
+      findingService.list({
         assessment_id: assessmentFilter,
         severity: severityFilter || undefined,
         validation_status: statusFilter || undefined,
-        limit: 500,
+        ...filters,
+        search,
+        skip: page * pageSize,
+        limit: pageSize,
+      }).then(data => {
+        if (!current) return
+        setTotal(data.total)
+        setFindings(data.items)
+        if (page && !data.items.length) setPage(Math.max(0, Math.ceil(data.total / pageSize) - 1))
+      }).catch(() => {
+        if (current) setFailed(true)
+      }).finally(() => {
+        if (current) setLoading(false)
       })
-      .then((data) => setFindings(data.items))
-      .finally(() => setLoading(false))
-  }, [assessmentFilter, severityFilter, statusFilter])
+    }, 200)
+    return () => { current = false; clearTimeout(timer) }
+  }, [assessmentFilter, severityFilter, statusFilter, filters, search, page, reload])
 
-  const filtered = findings.filter((f) => {
-    if (!search) return true
-    const q = search.toLowerCase()
-    return (
-      f.title.toLowerCase().includes(q) ||
-      (f.affected_endpoint ?? '').toLowerCase().includes(q) ||
-      (f.finding_code ?? '').toLowerCase().includes(q)
-    )
-  })
+  function navigatePage(next: number) {
+    setLoading(true)
+    setPage(next)
+  }
 
   return (
     <div className="space-y-5">
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-xl font-semibold text-white">Findings</h1>
-          <p className="text-sm text-gray-500 mt-0.5">{filtered.length} showing</p>
+          <p className="text-sm text-gray-500 mt-0.5">{loading || failed ? '' : total + (total === 1 ? ' matching finding' : ' matching findings')}</p>
         </div>
         <Link
           to={`/findings/new${assessmentFilter ? `?assessment_id=${assessmentFilter}` : ''}`}
@@ -58,12 +81,12 @@ export default function Findings() {
       </div>
 
       {/* Filters */}
-      <div className="flex gap-3 flex-wrap">
+      <div className="flex gap-3 flex-wrap" onChangeCapture={() => setPage(0)}>
         <div className="relative flex-1 min-w-48">
           <Search size={15} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-500" />
           <input
             className="input pl-9 text-sm"
-            placeholder="Search findings…"
+            maxLength={512} placeholder="Search findings…"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -93,23 +116,31 @@ export default function Findings() {
           <option value="not_reproducible">Not Reproducible</option>
           <option value="accepted_risk">Accepted Risk</option>
         </select>
+        {(['category', 'source', 'asset', 'endpoint'] as const).map(key => (
+          <input key={key} className="input w-40 text-sm" maxLength={512}
+            aria-label={key} placeholder={key[0].toUpperCase() + key.slice(1)}
+            value={filters[key]} onChange={e => setFilters({ ...filters, [key]: e.target.value })} />
+        ))}
       </div>
 
-      {loading ? (
+      {saveFailed && <p role="alert">Could not save the review status. Reload to check the saved value.</p>}
+      {failed ? (
+        <div role="alert">Could not load findings. <button className="btn-secondary" onClick={() => refresh(n => n + 1)}>Retry</button></div>
+      ) : loading ? (
         <div className="flex justify-center py-16"><LoadingSpinner size={32} /></div>
-      ) : filtered.length === 0 ? (
+      ) : findings.length === 0 ? (
         <EmptyState
           icon={Bug}
           title="No findings"
           description={
-            search || severityFilter || statusFilter
+            Object.values(filters).some(Boolean) || search || severityFilter || statusFilter
               ? 'No findings match the current filters.'
-              : 'Run a scan to discover findings, or add manual findings.'
+              : 'No saved findings. Check assessment activity for execution status.'
           }
         />
       ) : (
         <div className="space-y-1.5">
-          {filtered.map((f) => (
+          {findings.map((f) => (
             <div key={f.id} className="card p-0">
               {/* Header row */}
               <button
@@ -158,8 +189,12 @@ export default function Findings() {
                     </div>
                   )}
 
-                  {/* Evidence from scanner_raw */}
-                  <EvidenceSection findingId={f.id} />
+                  <div className="grid sm:grid-cols-2 gap-2 text-xs text-gray-300 break-words">
+                    <span>Confidence: {f.confidence || 'Unspecified'}</span>
+                    <span>Category: {f.vulnerability_type || 'Unspecified'}</span>
+                    <span>Asset: {f.affected_asset || 'Unspecified'}</span>
+                    <span>Recorded: {apiDate(f.created_at).toLocaleString()}</span>
+                  </div>
 
                   <div className="flex gap-2 pt-1">
                     <Link to={`/findings/${f.id}`} className="btn-secondary text-xs py-1 px-2">
@@ -167,12 +202,20 @@ export default function Findings() {
                     </Link>
                     <select
                       className="input text-xs py-1 w-48"
-                      defaultValue={f.validation_status}
+                      aria-label="Review status"
+                      disabled={saving}
+                      value={f.validation_status}
                       onChange={async (e) => {
-                        await findingService.validate(f.id, e.target.value as ValidationStatus)
-                        setFindings(prev => prev.map(x =>
-                          x.id === f.id ? { ...x, validation_status: e.target.value as ValidationStatus } : x
-                        ))
+                        setSaving(true)
+                        setSaveFailed(false)
+                        try {
+                          await findingService.validate(f.id, e.target.value as ValidationStatus)
+                          refresh(n => n + 1)
+                        } catch {
+                          setSaveFailed(true)
+                        } finally {
+                          setSaving(false)
+                        }
                       }}
                     >
                       <option value="potential">Potential</option>
@@ -189,26 +232,13 @@ export default function Findings() {
           ))}
         </div>
       )}
-    </div>
-  )
-}
-
-function EvidenceSection({ findingId }: { findingId: string }) {
-  const [evidence, setEvidence] = useState<string | null>(null)
-  useEffect(() => {
-    findingService.get(findingId).then((f) => {
-      const raw = (f as any).scanner_raw
-      if (raw?.evidence) setEvidence(raw.evidence)
-    }).catch(() => {})
-  }, [findingId])
-
-  if (!evidence) return null
-  return (
-    <div>
-      <p className="text-gray-500 text-xs mb-0.5">Evidence</p>
-      <pre className="bg-surface-900 rounded p-2 text-xs text-gray-400 overflow-x-auto whitespace-pre-wrap font-mono">
-        {evidence}
-      </pre>
+      {!loading && !failed && total > pageSize && (
+        <nav aria-label="Finding pages" className="flex items-center gap-3">
+          <button className="btn-secondary" disabled={!page} onClick={() => navigatePage(page - 1)}>Previous</button>
+          Page {page + 1} of {Math.ceil(total / pageSize)}
+          <button className="btn-secondary" disabled={(page + 1) * pageSize >= total} onClick={() => navigatePage(page + 1)}>Next</button>
+        </nav>
+      )}
     </div>
   )
 }

@@ -2,21 +2,22 @@
 Tool availability manager.
 Checks whether each external security tool is installed and returns its version.
 Never fabricates availability results.
-Uses the individual adapters for the 6 primary tools (subfinder, httpx, nmap,
-katana, nuclei, zap) so check logic is consistent with how the tools are invoked.
+ZAP inventory is read-only and separate from runtime execution.
 """
 
 import asyncio
 import logging
 import shutil
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from typing import Any
 
 from backend.config import settings
-from backend.integrations.subfinder_adapter import SubfinderAdapter
 from backend.integrations.httpx_adapter import HttpxAdapter
-from backend.integrations.nmap_adapter import NmapAdapter
 from backend.integrations.katana_adapter import KatanaAdapter
+from backend.integrations.nmap_adapter import NmapAdapter
 from backend.integrations.nuclei_adapter import NucleiAdapter
+from backend.integrations.subfinder_adapter import SubfinderAdapter
+from backend.integrations.testssl_adapter import TestSSLAdapter
 from backend.integrations.zap_adapter import ZapAdapter
 
 logger = logging.getLogger("Vulnivity.core.tool_manager")
@@ -30,6 +31,8 @@ class ToolStatus:
     version: str | None = None
     error: str | None = None
     platform_notes: str | None = None
+    readiness: dict | None = None
+    error_code: str | None = None
 
 
 # Registry of tools with their version-check commands
@@ -88,18 +91,19 @@ _TOOL_REGISTRY: list[dict] = [
         "executable_setting": "testssl_executable",
         "fallback_names": ["testssl.sh", "testssl"],
         "version_args": ["--version"],
-        "platform_notes": "Requires bash. On Windows, use WSL2.",
+        "platform_notes": "Optional on Windows (requires Git Bash or WSL2); native Python TLS checks run automatically when unavailable.",
     },
 ]
 
-# Adapter instances for the 6 primary tools
-_ADAPTER_MAP: dict[str, object] = {
+# Adapter instances for all 7 integrated tools
+_ADAPTER_MAP: dict[str, Any] = {
     "subfinder": SubfinderAdapter(),
     "httpx": HttpxAdapter(),
     "nmap": NmapAdapter(),
     "katana": KatanaAdapter(),
     "nuclei": NucleiAdapter(),
     "zap": ZapAdapter(),
+    "testssl": TestSSLAdapter(),
 }
 
 
@@ -110,7 +114,16 @@ class ToolManager:
         name = tool_def["name"]
         key = tool_def["key"]
 
-        # Use adapter-based check for the 6 primary tools
+        if key == "zap":
+            inventory = await asyncio.to_thread(_ADAPTER_MAP[key].inventory_diagnostic)
+            return ToolStatus(
+                name=name, executable=inventory["executable"], version=inventory["version"],
+                error=inventory["error"] or inventory["endpoint_error"], readiness=inventory,
+                error_code=inventory["error_code"],
+                platform_notes="Runtime and connectivity unchecked. Assessment functionality unverified.",
+            )
+
+        # Other tools retain their existing checks.
         if key in _ADAPTER_MAP:
             adapter = _ADAPTER_MAP[key]
             # Reset cached availability so we always get a fresh result per check_all_tools call
@@ -123,6 +136,7 @@ class ToolManager:
                 available=avail.available,
                 version=avail.version,
                 error=avail.error,
+                error_code=getattr(avail, "error_code", None),
                 platform_notes=avail.platform_notes,
             )
 
@@ -163,10 +177,13 @@ class ToolManager:
                     name=name,
                     executable=executable,
                     available=False,
-                    error="Version check timed out",
+                    error="Version check timed out", error_code="TOOL-TIMEOUT",
                     platform_notes=tool_def.get("platform_notes"),
                 )
 
+            if proc.returncode != 0:
+                return ToolStatus(name=name, executable=executable, error_code="TOOL-EXIT",
+                                  error=f"Version check exited with status {proc.returncode}.")
             output = (stdout or stderr or b"").decode("utf-8", errors="replace").strip()
             version_line = output.splitlines()[0] if output else "unknown"
 
@@ -186,18 +203,36 @@ class ToolManager:
                 platform_notes=tool_def.get("platform_notes"),
             )
         except Exception as exc:
-            logger.warning("Tool check failed for %s: %s", name, exc)
+            logger.warning("tool=%s code=TOOL-CHECK exception=%s", name, type(exc).__name__)
             return ToolStatus(
                 name=name,
                 executable=executable,
                 available=False,
-                error=str(exc),
+                error="Dependency check failed.", error_code="TOOL-CHECK",
                 platform_notes=tool_def.get("platform_notes"),
             )
 
+    async def _status_with_diagnostics(self, definition: dict) -> ToolStatus:
+        from backend.core.event_manager import public_message
+        try:
+            row = await self.check_tool(definition)
+        except Exception as exc:
+            logger.error("tool=%s code=TOOL-CHECK exception=%s", definition["key"], type(exc).__name__)
+            row = ToolStatus(name=definition["name"], executable="", error_code="TOOL-CHECK",
+                             error="Dependency check failed.")
+        if row.error:
+            row.error = public_message(row.error)
+        if not row.available and not row.readiness:
+            row.error_code = row.error_code or "TOOL-UNAVAILABLE"
+            row.error = row.error or "The dependency check did not confirm availability."
+        logger.log(logging.WARNING if row.error_code else logging.INFO,
+                   "event=dependency_status tool=%s available=%s code=%s",
+                   definition["key"], row.available, row.error_code or "-")
+        return row
+
     async def check_all_tools(self) -> list[dict]:
         results = await asyncio.gather(
-            *[self.check_tool(tool) for tool in _TOOL_REGISTRY],
+            *[self._status_with_diagnostics(tool) for tool in _TOOL_REGISTRY],
             return_exceptions=False,
         )
         return [
@@ -207,7 +242,9 @@ class ToolManager:
                 "available": r.available,
                 "version": r.version,
                 "error": r.error,
+                "error_code": r.error_code,
                 "platform_notes": r.platform_notes,
+                **({"readiness": r.readiness} if r.readiness else {}),
             }
             for r in results
         ]
@@ -220,6 +257,14 @@ class ToolManager:
         """
         result: dict[str, dict] = {}
         for key, adapter in _ADAPTER_MAP.items():
+            if key == "zap":
+                inventory = adapter.inventory_diagnostic()
+                result[key] = {
+                    "available": False, "version": inventory["version"],
+                    "path": inventory["executable"], "error": inventory["error"] or inventory["endpoint_error"],
+                    "readiness": inventory,
+                }
+                continue
             avail = adapter.check_availability()  # type: ignore[attr-defined]
             result[key] = {
                 "available": avail.available,

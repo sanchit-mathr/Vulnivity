@@ -1,6 +1,5 @@
 """Unit tests for cookie security checks."""
 
-import pytest
 from backend.modules.vulnerability_assessment.cookie_assessment import check_cookies
 
 

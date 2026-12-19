@@ -12,9 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
-from datetime import datetime, timedelta, timezone
-from pathlib import Path
-from typing import Any
+from datetime import UTC, datetime, timedelta
 
 import httpx
 
@@ -30,8 +28,8 @@ _TTL_HOURS = 24
 def _is_fresh() -> bool:
     if not _KEV_CACHE.exists():
         return False
-    mtime = datetime.fromtimestamp(_KEV_CACHE.stat().st_mtime, tz=timezone.utc)
-    return datetime.now(timezone.utc) - mtime < timedelta(hours=_TTL_HOURS)
+    mtime = datetime.fromtimestamp(_KEV_CACHE.stat().st_mtime, tz=UTC)
+    return datetime.now(UTC) - mtime < timedelta(hours=_TTL_HOURS)
 
 
 def _load_kev() -> dict[str, dict] | None:

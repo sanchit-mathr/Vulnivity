@@ -16,8 +16,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from typing import Any
+from datetime import UTC, datetime
 
 from backend.integrations.httpx_adapter import HttpxAdapter
 
@@ -38,7 +37,7 @@ class LiveHostResult:
     cdn: bool = False
     error: str | None = None
     discovery_source: str = "httpx"
-    probed_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    probed_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 async def probe_host(url: str, timeout: int = 10, assessment_id: str | None = None) -> LiveHostResult:
@@ -50,7 +49,7 @@ async def probe_host(url: str, timeout: int = 10, assessment_id: str | None = No
     avail = adapter.check_availability()
 
     if avail.available:
-        config: dict = {"timeout": timeout}
+        config: dict = {"timeout": timeout, "include_response_headers": True}
         if assessment_id:
             config["assessment_id"] = assessment_id
         result = await adapter.execute(url, config=config)

@@ -15,8 +15,8 @@ A job abstraction is used so a separate worker process can be introduced later.
 
 import asyncio
 import logging
-from datetime import datetime, timezone
-from typing import Callable, Coroutine, Any
+from collections.abc import Coroutine
+from typing import Any
 
 from backend.config import settings
 
@@ -30,6 +30,7 @@ class JobManager:
     """
 
     def __init__(self, max_concurrent: int | None = None) -> None:
+        self._explicit_max_concurrent = max_concurrent is not None
         self._max_concurrent = max_concurrent or settings.max_concurrent_jobs
         # job_id → asyncio.Task
         self._running: dict[str, asyncio.Task] = {}
@@ -51,17 +52,19 @@ class JobManager:
         self,
         job_id: str,
         coro: Coroutine[Any, Any, None],
+        max_concurrent: int | None = None,
     ) -> bool:
         """
         Submit a coroutine to run as a background job.
         Returns False if the concurrency limit is already reached.
         """
+        limit = max_concurrent if (max_concurrent is not None and max_concurrent > 0) else self._max_concurrent
         async with self._lock:
-            if len(self._running) >= self._max_concurrent:
+            if len(self._running) >= limit:
                 logger.warning(
                     "Job %s rejected: concurrency limit %d reached",
                     job_id,
-                    self._max_concurrent,
+                    limit,
                 )
                 return False
 
@@ -74,6 +77,15 @@ class JobManager:
                 name=f"job-{job_id}",
             )
             self._running[job_id] = task
+
+            # A task canceled before its first tick never enters the worker's finally.
+            def release_unstarted(done: asyncio.Task) -> None:
+                if self._running.get(job_id) is done:
+                    self._running.pop(job_id)
+                    coro.close()
+                    logger.info("job=%s code=JOB-CANCELED stage=before_start", job_id)
+
+            task.add_done_callback(release_unstarted)
             logger.info("Job %s submitted (%d running)", job_id, len(self._running))
             return True
 
@@ -104,7 +116,7 @@ class JobManager:
         if task is not None and not task.done():
             try:
                 await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
+            except (TimeoutError, asyncio.CancelledError):
                 pass
 
     async def cancel_all(self) -> None:
@@ -117,7 +129,7 @@ class JobManager:
 
         # Give tasks a moment to complete their cancellation handlers
         if self._running:
-            await asyncio.gather(*self._running.values(), return_exceptions=True)
+            await asyncio.gather(*list(self._running.values()), return_exceptions=True)
         logger.info("All jobs canceled")
 
     # ------------------------------------------------------------------
@@ -131,11 +143,12 @@ class JobManager:
     ) -> None:
         try:
             await coro
+            logger.info("job=%s event=worker_returned", job_id)
         except asyncio.CancelledError:
-            logger.info("Job %s was canceled", job_id)
+            logger.info("job=%s code=JOB-CANCELED", job_id)
             raise
         except Exception as exc:
-            logger.error("Job %s raised an unhandled exception: %s", job_id, exc, exc_info=True)
+            logger.error("job=%s event=worker_failed code=JOB-WORKER exception=%s", job_id, type(exc).__name__)
         finally:
             async with self._lock:
                 self._running.pop(job_id, None)

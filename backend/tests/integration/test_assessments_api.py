@@ -90,3 +90,25 @@ async def test_assessment_stats(client: AsyncClient):
     assert "total" in data
     assert "running" in data
     assert "completed" in data
+
+
+@pytest.mark.asyncio
+async def test_assessment_lifecycle(client: AsyncClient):
+    created = await client.post("/api/v1/assessments", json={
+        "name": "Lifecycle",
+        "organization": "Test Org",
+        "target_url": "https://example.com",
+        "environment": "staging",
+        "scan_profile": "passive",
+        "authorization_confirmed": False,
+    })
+    assert created.status_code == 201
+    path = f"/api/v1/assessments/{created.json()['id']}"
+    updated = await client.patch(path, json={"name": "Renamed"})
+    assert updated.status_code == 200
+    fetched = await client.get(path)
+    assert fetched.status_code == 200
+    assert fetched.json()["name"] == "Renamed"
+    assert fetched.json()["assessment_code"] == created.json()["assessment_code"]
+    assert (await client.delete(path)).status_code == 200
+    assert (await client.get(path)).status_code == 404

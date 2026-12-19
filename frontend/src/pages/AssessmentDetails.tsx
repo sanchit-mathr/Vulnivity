@@ -1,9 +1,10 @@
-import { useEffect, useState, useCallback, useRef } from 'react'
+import ActivityHistory from '../components/assessments/ActivityHistory'
+import { useEffect, useState, useCallback } from 'react'
 import { useParams, Link } from 'react-router-dom'
 import { Play, AlertTriangle, ExternalLink, StopCircle, RefreshCw, Pencil, Plus, Trash2 } from 'lucide-react'
 import { assessmentService } from '../services/assessmentService'
 import { progressService, ProgressSnapshot } from '../services/progressService'
-import { api } from '../services/api'
+import { apiDate, api } from '../services/api'
 import type { Assessment } from '../types'
 import StatusBadge from '../components/common/StatusBadge'
 import LoadingSpinner from '../components/common/LoadingSpinner'
@@ -26,14 +27,6 @@ const statusDot: Record<string, string> = {
   canceled:  'bg-yellow-400',
 }
 
-const severityText: Record<string, string> = {
-  debug:    'text-gray-500',
-  info:     'text-gray-300',
-  warning:  'text-yellow-400',
-  error:    'text-red-400',
-  critical: 'text-red-500',
-}
-
 export default function AssessmentDetails() {
   const { id } = useParams<{ id: string }>()
   const [assessment, setAssessment] = useState<Assessment | null>(null)
@@ -44,11 +37,10 @@ export default function AssessmentDetails() {
   const [starting, setStarting] = useState(false)
   const [canceling, setCanceling] = useState(false)
   const [showEdit, setShowEdit] = useState(false)
-  const [pollingFallback, setPollingFallback] = useState(false)
-  const wsCleanupRef = useRef<(() => void) | null>(null)
+  const [connection, setConnection] = useState('History only')
 
   // Scope management state
-  const [scopeType, setScopeType] = useState('domain')
+  const [scopeType, setScopeType] = useState('hostname')
   const [scopeValue, setScopeValue] = useState('')
   const [scopeAllowed, setScopeAllowed] = useState(true)
   const [addingScope, setAddingScope] = useState(false)
@@ -65,38 +57,62 @@ export default function AssessmentDetails() {
     try {
       const snap = await progressService.get(id)
       setProgress(snap)
-    } catch { /* not running yet — ok */ }
+    } catch {
+      setActionMsg('Activity could not be loaded. Refresh to retry.')
+    }
   }, [id])
 
-  // Subscribe to WebSocket while running
-  const startWebSocket = useCallback(() => {
-    if (!id) return
-    setPollingFallback(false)
-    wsCleanupRef.current?.()
-    const cleanup = progressService.subscribe(
-      id,
-      (snap) => setProgress(snap),
-      () => { loadAssessment(); loadProgress() },
-      () => setPollingFallback(true),
-    )
-    wsCleanupRef.current = cleanup
-  }, [id, loadAssessment, loadProgress])
-
   useEffect(() => {
     if (!id) return
-    Promise.all([loadAssessment(), loadProgress()])
-      .catch(() => setError('Failed to load assessment.'))
-      .finally(() => setLoading(false))
-    return () => wsCleanupRef.current?.()
-  }, [id, loadAssessment, loadProgress])
+    let active = true
+    setLoading(true)
+    setError(null)
+    setAssessment(null)
+    setProgress(null)
+    setConnection('History only')
+    assessmentService.get(id).then(item => {
+      if (active) setAssessment(item)
+    }).catch(() => {
+      if (active) setError('Failed to load assessment.')
+    }).finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [id])
 
-  // Auto-open WS if assessment is already running when we land on the page
   useEffect(() => {
-    if (assessment?.status === 'running') startWebSocket()
-  }, [assessment?.status, startWebSocket])
+    if (!id || assessment?.id !== id) return
+    if (!['pending', 'running'].includes(assessment.status)) {
+      setConnection('Execution ended')
+      void loadProgress()
+      return
+    }
+    let active = true
+    let refreshing = false
+    const unsubscribe = progressService.subscribe(id, snap => {
+      setProgress(snap)
+      const changed = apiDate(snap.updated_at).getTime() !== apiDate(assessment.updated_at).getTime()
+      if (!refreshing && (changed || snap.status !== assessment.status)) {
+        refreshing = true
+        assessmentService.get(id).then(item => {
+          if (active) setAssessment(item)
+        }).catch(() => {
+          if (active) setActionMsg('Could not refresh the assessment.')
+        }).finally(() => { refreshing = false })
+      }
+    }, setConnection)
+    return () => { active = false; unsubscribe() }
+  }, [id, assessment?.id, assessment?.status, assessment?.updated_at, loadProgress])
 
   async function startScan() {
     if (!id || !assessment) return
+    const scope = assessment.scope_entries.map(entry =>
+      (entry.is_allowed && entry.scope_type !== 'exclusion' ? 'Include ' : 'Exclude ') +
+      entry.scope_type + ' ' + entry.scope_value)
+    if (!window.confirm([assessment.name, assessment.target_url, ...scope,
+      'Selected profile: ' + assessment.scan_profile,
+      assessment.scan_profile === 'passive'
+        ? 'Passive profile limits apply (no active probing or port scanning).'
+        : 'Active security checks are enabled for this profile within authorized scope.',
+      'Confirm authorization and start?'].join('\n'))) return
     setStarting(true)
     setActionMsg(null)
     try {
@@ -104,9 +120,8 @@ export default function AssessmentDetails() {
       setActionMsg(`Scan started. Job: ${result.job_id}`)
       await loadAssessment()
       await loadProgress()
-      startWebSocket()
-    } catch (err: any) {
-      setActionMsg(err?.detail ?? err?.message ?? 'Failed to start scan.')
+    } catch (err) {
+      setActionMsg(err instanceof Error ? err.message : 'Failed to start scan.')
     } finally {
       setStarting(false)
     }
@@ -115,16 +130,16 @@ export default function AssessmentDetails() {
   async function cancelScan() {
     if (!id || !progress) return
     const orchestratorJob = progress.job_details.find(j => j.module === 'orchestrator')
-    if (!orchestratorJob) return
+    if (!orchestratorJob) return setActionMsg('No coordinating job was found. Refresh to check status.')
+    if (!window.confirm('Request cancellation of this assessment?')) return
     setCanceling(true)
     try {
       await api.post(`/scans/${orchestratorJob.id}/cancel`)
       setActionMsg('Scan cancellation requested.')
-      wsCleanupRef.current?.()
       await loadAssessment()
       await loadProgress()
-    } catch (err: any) {
-      setActionMsg(err?.detail ?? 'Failed to cancel scan.')
+    } catch (err) {
+      setActionMsg(err instanceof Error ? err.message : 'Failed to cancel scan.')
     } finally {
       setCanceling(false)
     }
@@ -139,13 +154,13 @@ export default function AssessmentDetails() {
       await assessmentService.addScope(id, {
         scope_type: scopeType,
         scope_value: scopeValue.trim(),
-        is_allowed: scopeAllowed,
+        is_allowed: scopeType !== 'exclusion' && scopeAllowed,
       })
       setScopeValue('')
       setScopeMsg('Scope entry added.')
       await loadAssessment()
-    } catch (err: any) {
-      setScopeMsg(err?.detail ?? 'Failed to add scope entry.')
+    } catch (err) {
+      setScopeMsg(err instanceof Error ? err.message : 'Failed to add scope entry.')
     } finally {
       setAddingScope(false)
     }
@@ -158,8 +173,8 @@ export default function AssessmentDetails() {
       await assessmentService.removeScope(id, entryId)
       setScopeMsg('Scope entry removed.')
       await loadAssessment()
-    } catch (err: any) {
-      setScopeMsg(err?.detail ?? 'Failed to remove scope entry.')
+    } catch (err) {
+      setScopeMsg(err instanceof Error ? err.message : 'Failed to remove scope entry.')
     }
   }
 
@@ -194,6 +209,7 @@ export default function AssessmentDetails() {
         <div className="flex gap-2">
           <button
             className="btn-secondary flex items-center gap-2 text-sm"
+            disabled={assessment.status !== "pending"}
             onClick={() => setShowEdit(true)}
           >
             <Pencil size={14} />
@@ -214,7 +230,7 @@ export default function AssessmentDetails() {
             <button
               className="btn-danger flex items-center gap-2 text-sm"
               onClick={cancelScan}
-              disabled={canceling}
+              disabled={canceling || !progress}
             >
               <StopCircle size={14} />
               {canceling ? 'Canceling…' : 'Cancel Scan'}
@@ -236,20 +252,23 @@ export default function AssessmentDetails() {
       {!assessment.authorization_confirmed && (
         <div className="flex items-center gap-2 p-3 bg-yellow-900/20 border border-yellow-700 rounded-md text-yellow-300 text-sm">
           <AlertTriangle size={16} />
-          Authorization not confirmed — scanning is blocked.
+          Authorization required. Review the saved scope below.
+          {assessment.status === 'pending' && (
+            <button className="btn-secondary" onClick={async () => {
+              if (!window.confirm('I have reviewed the target, scope and profile and have written authorization.')) return
+              try {
+                setAssessment(await assessmentService.update(assessment.id, { authorization_confirmed: true }))
+              } catch (err) {
+                setActionMsg(err instanceof Error ? err.message : 'Authorization failed')
+              }
+            }}>Confirm authorization</button>
+          )}
         </div>
       )}
 
       {actionMsg && (
         <div className="p-3 bg-blue-900/20 border border-blue-700 rounded-md text-blue-300 text-sm">
           {actionMsg}
-        </div>
-      )}
-
-      {pollingFallback && (
-        <div className="flex items-center gap-2 p-3 bg-yellow-900/20 border border-yellow-700 rounded-md text-yellow-300 text-sm">
-          <AlertTriangle size={16} />
-          ⚠ Live updates unavailable — polling
         </div>
       )}
 
@@ -270,36 +289,26 @@ export default function AssessmentDetails() {
             </div>
           </div>
 
-          {/* Phase progress bar */}
-          {(() => {
-            const total = progress.jobs.total
-            const done = progress.jobs.completed + progress.jobs.skipped
-            const pct = total > 0 ? Math.round((done / total) * 100) : 0
-            return (
-              <div>
-                <div className="flex justify-between text-xs text-gray-500 mb-1">
-                  <span>{done}/{total} phases</span>
-                  <span>{pct}%</span>
-                </div>
-                <div className="h-1.5 bg-surface-600 rounded-full overflow-hidden">
-                  <div
-                    className="h-full bg-accent rounded-full transition-all duration-500"
-                    style={{ width: `${pct}%` }}
-                  />
-                </div>
-              </div>
-            )
-          })()}
+          <div className="text-sm text-gray-300" aria-live="polite">
+            {progress.job_details.filter(j => j.module !== 'orchestrator' && j.status === 'completed').length} completed
+            {' · '}{progress.job_details.filter(j => j.module !== 'orchestrator' && j.status === 'failed').length} failed
+            {' · '}{progress.jobs.skipped} skipped
+          </div>
 
           {/* Job details */}
           <div className="space-y-1">
-            {progress.job_details.map((job) => (
-              <div key={job.id} className="flex items-center gap-3 py-1.5 text-sm">
+            {progress.job_details.filter(job => job.module !== 'orchestrator').map((job) => (
+              <div key={job.id} className="flex flex-wrap items-center gap-3 py-1.5 text-sm">
                 <span
                   className={`w-2 h-2 rounded-full flex-shrink-0 ${statusDot[job.status] ?? 'bg-gray-600'}`}
                 />
                 <span className="flex-1 text-gray-300 capitalize">
                   {job.module.replace(/_/g, ' ')}
+                  {job.tool && <span> / {job.tool}</span>}
+                  <span className="block text-xs normal-case text-gray-400">
+                    {job.started_at ? apiDate(job.started_at).toLocaleString() : 'No start recorded'}
+                    {job.exit_code != null && ' / exit ' + job.exit_code}
+                  </span>
                 </span>
                 <span className="text-xs text-gray-500 font-mono">
                   {job.duration_seconds !== null
@@ -309,36 +318,31 @@ export default function AssessmentDetails() {
                     : ''}
                 </span>
                 <StatusBadge status={job.status} />
+                {job.result_summary && <span className="basis-full pl-5 text-xs text-amber-200">
+                  {job.result_summary}
+                </span>}
+                {job.operations?.map((op, index) => (
+                  <span key={index} className="basis-full pl-5 text-xs text-gray-300 break-words">
+                    {op.tool} · {op.status}
+                    {' · exit ' + (op.exit_code ?? 'unknown')}
+                    {' · results ' + (op.result_count ?? 'unknown')}
+                    {op.error_code && <code> · {op.error_code}</code>}
+                    {op.reason && ' — ' + op.reason}
+                  </span>
+                ))}
                 {job.error && (
-                  <span
-                    className="text-xs text-red-400 max-w-[200px] truncate"
-                    title={job.error}
-                  >
-                    {job.error}
+                  <span className="basis-full pl-5 text-xs text-red-400 break-words">
+                    <code className="font-semibold">{job.error_code ?? 'JOB-UNCLASSIFIED'}</code>
+                    {' — '}{job.error}
+                    {(!job.error_code || job.error_code === 'JOB-UNCLASSIFIED') &&
+                      ' No specific error code was recorded for this job.'}
+                    <span className="block text-gray-400 select-all">Job {job.id}</span>
                   </span>
                 )}
               </div>
             ))}
           </div>
 
-          {/* Activity log */}
-          {progress.recent_logs.length > 0 && (
-            <div>
-              <p className="text-xs text-gray-500 uppercase tracking-wide mb-2">Activity Log</p>
-              <div className="bg-surface-900 rounded p-3 space-y-1 max-h-48 overflow-y-auto font-mono text-xs">
-                {progress.recent_logs.map((log, i) => (
-                  <div key={i} className="flex gap-2">
-                    <span className="text-gray-600 flex-shrink-0">
-                      {new Date(log.timestamp).toLocaleTimeString()}
-                    </span>
-                    <span className={severityText[log.severity] ?? 'text-gray-300'}>
-                      {log.message}
-                    </span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
       )}
 
@@ -359,8 +363,8 @@ export default function AssessmentDetails() {
             </a>
           </div>
           <div>
-            <p className="text-gray-500">Environment</p>
-            <p className="text-gray-200 capitalize">{assessment.environment}</p>
+            <p className="text-gray-500">Organization</p>
+            <p className="text-gray-200 capitalize">{assessment.organization}</p>
           </div>
           <div>
             <p className="text-gray-500">Scan Profile</p>
@@ -374,11 +378,25 @@ export default function AssessmentDetails() {
           </div>
           <div>
             <p className="text-gray-500">Created</p>
-            <p className="text-gray-200">{new Date(assessment.created_at).toLocaleString()}</p>
+            <p className="text-gray-200">{apiDate(assessment.created_at).toLocaleString()}</p>
+          </div>
+          <div>
+            <p className="text-gray-500">Started</p>
+            {assessment.started_at ? apiDate(assessment.started_at).toLocaleString() : '—'}
+          </div>
+          <div>
+            <p className="text-gray-500">Finished</p>
+            {assessment.completed_at ? apiDate(assessment.completed_at).toLocaleString() : '—'}
+          </div>
+          <div>
+            <p className="text-gray-500">Duration</p>
+            {assessment.started_at && assessment.completed_at
+              ? Math.round((apiDate(assessment.completed_at).getTime() - apiDate(assessment.started_at).getTime()) / 1000) + ' s'
+              : '—'}
           </div>
           <div>
             <p className="text-gray-500">Last Updated</p>
-            <p className="text-gray-200">{new Date(assessment.updated_at).toLocaleString()}</p>
+            <p className="text-gray-200">{apiDate(assessment.updated_at).toLocaleString()}</p>
           </div>
         </div>
         {assessment.description && (
@@ -407,7 +425,7 @@ export default function AssessmentDetails() {
                       : 'bg-green-900/40 text-green-300'
                   }`}
                 >
-                  {entry.scope_type}
+                  {entry.is_allowed && entry.scope_type !== 'exclusion' ? 'Include' : 'Exclude'} · {entry.scope_type}
                 </span>
                 <span className="font-mono text-xs text-gray-300 flex-1">{entry.scope_value}</span>
                 {entry.description && (
@@ -417,7 +435,7 @@ export default function AssessmentDetails() {
                   className="ml-auto text-gray-600 hover:text-red-400 transition-colors flex-shrink-0"
                   title="Remove scope entry"
                   onClick={() => removeScope(entry.id)}
-                  disabled={isRunning}
+                  disabled={assessment.status !== 'pending'}
                 >
                   <Trash2 size={13} />
                 </button>
@@ -427,7 +445,7 @@ export default function AssessmentDetails() {
         )}
 
         {/* Add scope entry form */}
-        <form onSubmit={addScope} className="flex flex-wrap items-end gap-2 pt-2 border-t border-surface-600">
+        {assessment.status === 'pending' && <form onSubmit={addScope} className="flex flex-wrap items-end gap-2 pt-2 border-t border-surface-600">
           <div>
             <label className="block text-xs text-gray-500 mb-1">Type</label>
             <select
@@ -454,7 +472,8 @@ export default function AssessmentDetails() {
             <input
               type="checkbox"
               id="scope-allowed"
-              checked={scopeAllowed}
+              checked={scopeType !== 'exclusion' && scopeAllowed}
+              disabled={scopeType === 'exclusion'}
               onChange={(e) => setScopeAllowed(e.target.checked)}
               className="accent-accent"
             />
@@ -468,19 +487,25 @@ export default function AssessmentDetails() {
             <Plus size={13} />
             {addingScope ? 'Adding…' : 'Add'}
           </button>
-        </form>
+        </form>}
         {scopeMsg && (
           <p className="text-xs text-blue-400">{scopeMsg}</p>
         )}
       </div>
 
-      <div className="flex gap-3">
+      <ActivityHistory key={assessment.id} id={assessment.id} connection={connection}
+        progress={progress} running={isRunning} />
+
+      <div className="flex flex-wrap gap-3">
         <Link to="/assessments" className="btn-secondary text-sm">← Back</Link>
         <Link to={`/assessments/${assessment.id}/recon`} className="btn-secondary text-sm">
           Reconnaissance
         </Link>
         <Link to={`/findings?assessment_id=${assessment.id}`} className="btn-secondary text-sm">
           View Findings
+        </Link>
+        <Link to={'/reports?assessment_id=' + assessment.id} className="btn-secondary text-sm">
+          View Reports
         </Link>
       </div>
     </div>

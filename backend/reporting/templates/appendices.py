@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+from xml.sax.saxutils import escape
+
 from reportlab.lib import colors
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import cm
 from reportlab.platypus import HRFlowable, Paragraph, Spacer, Table, TableStyle
 
 from backend.reporting.report_data import ReportData
-from backend.reporting.templates.owasp_coverage import OWASP_2025_CATEGORIES
+from backend.reporting.templates.owasp_coverage import recorded_categories
 
 ACCENT = colors.HexColor("#E94560")
 HEADER_BG = colors.HexColor("#1A1A2E")
@@ -82,23 +84,20 @@ def build_appendices(data: ReportData) -> list:
     flowables.append(Spacer(1, 10))
 
     # B. OWASP Category Mapping
-    flowables.append(Paragraph("Appendix B — OWASP Top 10:2025 Category Reference", _H2))
+    flowables.append(Paragraph("Appendix B — Recorded OWASP Categories", _H2))
     owasp_rows = [[
         Paragraph("<b>ID</b>", _TABLE_H),
         Paragraph("<b>Category</b>", _TABLE_H),
         Paragraph("<b>Findings</b>", _TABLE_H),
     ]]
-    finding_cats: dict[str, int] = {}
-    for f in data.findings:
-        for mapping in f.owasp_mappings:
-            cat_id = mapping.split(":")[0] + ":" + mapping.split(":")[1] if ":" in mapping else mapping
-            finding_cats[cat_id] = finding_cats.get(cat_id, 0) + 1
-
-    for cat_id, cat_name in OWASP_2025_CATEGORIES:
+    categories, finding_cats = recorded_categories(data)
+    if not categories:
+        owasp_rows.append(["", "No category records available.", ""])
+    for cat_id, cat_name in categories.items():
         count = finding_cats.get(cat_id, 0)
         owasp_rows.append([
-            Paragraph(cat_id, _TABLE_C),
-            Paragraph(cat_name, _TABLE_C),
+            Paragraph(escape(cat_id), _TABLE_C),
+            Paragraph(escape(cat_name), _TABLE_C),
             Paragraph(str(count) if count > 0 else "—", _TABLE_C),
         ])
     owasp_table = Table(owasp_rows, colWidths=[2.5 * cm, 11 * cm, 3.5 * cm])
@@ -118,14 +117,14 @@ def build_appendices(data: ReportData) -> list:
             Paragraph("<b>Finding</b>", _TABLE_H),
             Paragraph("<b>Type</b>", _TABLE_H),
             Paragraph("<b>Description</b>", _TABLE_H),
-            Paragraph("<b>File Reference</b>", _TABLE_H),
+            Paragraph("<b>Evidence ID</b>", _TABLE_H),
         ]]
-        for code, title, ev in all_evidence:
+        for code, _title, ev in all_evidence:
             ev_rows.append([
                 Paragraph(code, _TABLE_C),
                 Paragraph(ev.get("type", "").replace("_", " ").title(), _TABLE_C),
-                Paragraph(ev.get("description", "")[:80], _TABLE_C),
-                Paragraph(ev.get("file_path") or "Inline", _TABLE_C),
+                Paragraph(escape(ev.get("description", "")[:80]), _TABLE_C),
+                Paragraph(ev.get("id") or "Unrecorded", _TABLE_C),
             ])
         ev_table = Table(ev_rows, colWidths=[2.5 * cm, 3 * cm, 7 * cm, 4.5 * cm],
                          repeatRows=1, splitByRow=True)

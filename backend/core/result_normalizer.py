@@ -14,7 +14,7 @@ Rules:
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -60,7 +60,7 @@ async def persist_live_host(
             f"HTTP {host_result.status_code}"
             + (f" — {host_result.title}" if host_result.title else "")
         ),
-        discovered_at=datetime.now(timezone.utc),
+        discovered_at=datetime.now(UTC),
     )
     db.add(asset)
     await db.flush()
@@ -93,7 +93,7 @@ async def persist_subdomain_candidate(
             f"Sources: {', '.join(candidate.sources[:5])}"
             + (" [IN SCOPE]" if candidate.in_scope else " [OUT OF SCOPE — not scanned]")
         ),
-        discovered_at=datetime.now(timezone.utc),
+        discovered_at=datetime.now(UTC),
     )
     db.add(asset)
     await db.flush()
@@ -125,7 +125,7 @@ async def persist_network_service(
         discovery_source="nmap",
         confidence="high",
         evidence=f"{service.service} {service.product or ''} {service.version or ''}".strip(),
-        discovered_at=datetime.now(timezone.utc),
+        discovered_at=datetime.now(UTC),
     )
     db.add(asset)
     await db.flush()
@@ -156,7 +156,7 @@ async def persist_technology(
         detection_source=detection.detection_source,
         confidence=detection.confidence,
         evidence=detection.evidence[:500],
-        detected_at=datetime.now(timezone.utc),
+        detected_at=datetime.now(UTC),
     )
     db.add(tech)
     await db.flush()
@@ -191,7 +191,7 @@ async def persist_endpoint(
         authentication_required=ep.authentication_required,
         discovery_source=ep.discovery_source,
         status_code=ep.status_code,
-        discovered_at=datetime.now(timezone.utc),
+        discovered_at=datetime.now(UTC),
     )
     db.add(endpoint)
     await db.flush()

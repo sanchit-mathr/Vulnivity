@@ -8,18 +8,18 @@ the user to restart the scan.
 """
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.database.models import (
     ActivityLog,
+    Assessment,
     AssessmentStatus,
     EventSeverity,
     JobStatus,
     ScanJob,
-    Assessment,
 )
 
 logger = logging.getLogger("Vulnivity.core.recovery")
@@ -40,7 +40,8 @@ async def recover_stale_jobs(db: AsyncSession) -> int:
 
     for job in stale_jobs:
         job.status = JobStatus.FAILED
-        job.completed_at = datetime.now(timezone.utc)
+        job.completed_at = datetime.now(UTC)
+        job.configuration_snapshot = {**(job.configuration_snapshot or {}), "error_code": "JOB-INTERRUPTED"}
         job.error_message = (
             "Job was interrupted by an unclean application shutdown and could not complete."
         )
@@ -48,7 +49,7 @@ async def recover_stale_jobs(db: AsyncSession) -> int:
             # Handle databases written by older code that stored naive datetimes
             started = job.started_at
             if started.tzinfo is None:
-                started = started.replace(tzinfo=timezone.utc)
+                started = started.replace(tzinfo=UTC)
             job.duration_seconds = (job.completed_at - started).total_seconds()
 
         # Log the recovery event
@@ -58,7 +59,7 @@ async def recover_stale_jobs(db: AsyncSession) -> int:
             event_type="job_recovered",
             message=f"Stale job '{job.module_name}' recovered after restart",
             severity=EventSeverity.WARNING,
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
         ))
         recovered += 1
         logger.warning(
@@ -74,7 +75,7 @@ async def recover_stale_jobs(db: AsyncSession) -> int:
 
     for assessment in stale_assessments:
         assessment.status = AssessmentStatus.FAILED
-        assessment.completed_at = datetime.now(timezone.utc)
+        assessment.completed_at = datetime.now(UTC)
 
         db.add(ActivityLog(
             assessment_id=assessment.id,
@@ -85,7 +86,7 @@ async def recover_stale_jobs(db: AsyncSession) -> int:
                 "Create a new scan to retry."
             ),
             severity=EventSeverity.WARNING,
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
         ))
         recovered += 1
         logger.warning(

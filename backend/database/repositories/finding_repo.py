@@ -39,13 +39,40 @@ class FindingRepository:
         skip: int = 0,
         limit: int = 100,
     ) -> list[Finding]:
-        query = select(Finding).order_by(Finding.created_at.desc())
+        query = self._filtered(assessment_id, severity, validation_status)
+        return await self._page(query, skip, limit)
+
+    @staticmethod
+    def _filtered(assessment_id, severity, validation_status, search=None,
+                  category=None, source=None, asset=None, endpoint=None):
+        query = select(Finding)
         if assessment_id:
             query = query.where(Finding.assessment_id == assessment_id)
         if severity:
             query = query.where(Finding.severity == severity)
         if validation_status:
             query = query.where(Finding.validation_status == validation_status)
+        for column, value in ((Finding.vulnerability_type, category),
+                              (Finding.discovered_by, source),
+                              (Finding.affected_asset, asset),
+                              (Finding.affected_endpoint, endpoint)):
+            if value:
+                query = query.where(column.icontains(value, autoescape=True))
+        if search:
+            query = query.where(
+                Finding.title.icontains(search, autoescape=True)
+                | Finding.finding_code.icontains(search, autoescape=True)
+                | Finding.affected_endpoint.icontains(search, autoescape=True)
+            )
+        return query
+
+    async def review_page(self, skip: int, limit: int, **filters) -> tuple[list[Finding], int]:
+        query = self._filtered(**filters)
+        total = await self._db.scalar(query.with_only_columns(func.count(Finding.id)))
+        return await self._page(query, skip, limit), total or 0
+
+    async def _page(self, query, skip: int, limit: int) -> list[Finding]:
+        query = query.order_by(Finding.created_at.desc(), Finding.id)
         query = query.offset(skip).limit(limit)
         result = await self._db.execute(query)
         return list(result.scalars().all())

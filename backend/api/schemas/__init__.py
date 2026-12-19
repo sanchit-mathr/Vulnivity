@@ -7,6 +7,7 @@ from backend.api.schemas.assessment_schemas import (
     ScopeEntryCreate,
     ScopeEntryResponse,
 )
+from backend.api.schemas.common_schemas import ErrorResponse, HealthResponse, MessageResponse
 from backend.api.schemas.finding_schemas import (
     FindingCreate,
     FindingListResponse,
@@ -14,7 +15,6 @@ from backend.api.schemas.finding_schemas import (
     FindingUpdate,
     SeverityStats,
 )
-from backend.api.schemas.common_schemas import ErrorResponse, HealthResponse, MessageResponse
 
 __all__ = [
     "AssessmentCreate",

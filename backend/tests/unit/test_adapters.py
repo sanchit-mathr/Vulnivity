@@ -1,12 +1,10 @@
 """Unit tests for scanner adapter output parsers using fixture data."""
 
-import pytest
 from backend.integrations.base_adapter import ExecutionResult
 from backend.integrations.httpx_adapter import HttpxAdapter
-from backend.integrations.subfinder_adapter import SubfinderAdapter
-from backend.integrations.nmap_adapter import NmapAdapter
 from backend.integrations.katana_adapter import KatanaAdapter
-
+from backend.integrations.nmap_adapter import NmapAdapter
+from backend.integrations.subfinder_adapter import SubfinderAdapter
 
 # ---------------------------------------------------------------------------
 # httpx adapter
