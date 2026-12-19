@@ -22,5 +22,4 @@
 | Rehearse with disposable records | [Local demo](LOCAL_DEMO.md) |
 | Present the design and its limitations | [Technical demo script](TECHNICAL_DEMO_SCRIPT.md) |
 | Maintain the browser application | [Frontend README](../frontend/README.md) |
-| Consult archived early walkthrough | [Archived walkthrough](archive/explanation.md) |
 | Review earlier documentation audit snapshot | [Documentation audit](../DOCUMENTATION_AUDIT.md) |
