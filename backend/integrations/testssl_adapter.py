@@ -36,31 +36,29 @@ _SEVERITY_MAP = {
 
 
 def _find_wsl_testssl() -> str | None:
-    """Find testssl.sh inside WSL2 (Windows only)."""
+    """Find testssl.sh inside WSL2 (Windows only) in a single bounded probe."""
     wsl = shutil.which("wsl")
     if wsl is None:
         return None
+    probe_script = (
+        "command -v testssl.sh 2>/dev/null || "
+        "for p in /usr/bin/testssl.sh /usr/local/bin/testssl.sh ~/testssl.sh/testssl.sh; do "
+        '[ -f "$p" ] && echo "$p" && break; '
+        "done"
+    )
     try:
         result = subprocess.run(
-            ["wsl", "which", "testssl.sh"],
-            capture_output=True, text=True, timeout=5,
+            ["wsl", "sh", "-c", probe_script],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=2,
         )
-        path = result.stdout.strip()
-        if path:
-            return "wsl testssl.sh"  # will be split later
+        path = (result.stdout or "").strip().splitlines()[0] if (result.stdout or "").strip() else ""
+        if result.returncode == 0 and path:
+            return f"wsl:{path}" if path.startswith("/") else "wsl testssl.sh"
     except Exception as exc:
         logger.debug("WSL testssl lookup failed: %s", exc)
-    # Check common WSL paths
-    for candidate in ["/usr/bin/testssl.sh", "/usr/local/bin/testssl.sh", "~/testssl.sh/testssl.sh"]:
-        try:
-            probe_res = subprocess.run(
-                ["wsl", "test", "-f", candidate],
-                capture_output=True, timeout=5,
-            )
-            if probe_res.returncode == 0:
-                return f"wsl:{candidate}"
-        except Exception as exc:
-            logger.debug("WSL path probe failed for %s: %s", candidate, exc)
     return None
 
 

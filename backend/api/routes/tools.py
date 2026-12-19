@@ -22,9 +22,9 @@ class NucleiTemplatePrefs(BaseModel):
 
 
 @router.get("/tools/status")
-async def get_tool_status() -> dict:
+async def get_tool_status(refresh: bool = False) -> dict:
     """Return availability status for all configured security tools."""
-    return {"tools": await _tool_manager.check_all_tools()}
+    return {"tools": await _tool_manager.check_all_tools(refresh=refresh)}
 
 
 @router.get("/tools/nuclei/templates")
