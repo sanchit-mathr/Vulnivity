@@ -52,6 +52,19 @@ class ZapAdapter(BaseScannerAdapter):
         self._zap_process: subprocess.Popen | None = None
         self._started_by_us: bool = False
         self._cancel_check: Callable[[], bool] | None = None
+        self._runtime_deadline: float | None = None
+        self.runtime_timed_out: bool = False
+        self.timed_out_stage: str | None = None
+
+    def set_runtime_budget(self, seconds: int | None) -> None:
+        """Set a shared monotonic runtime budget (seconds) across scan stages."""
+        self.runtime_timed_out = False
+        self.timed_out_stage = None
+        self._runtime_deadline = (
+            time.monotonic() + int(seconds)
+            if seconds is not None and int(seconds) > 0
+            else None
+        )
 
     # ------------------------------------------------------------------
     # Properties resolved from config
@@ -534,7 +547,8 @@ class ZapAdapter(BaseScannerAdapter):
         stdout_target: Any = subprocess.DEVNULL
         log_fh = None
         if cfg and getattr(cfg, "temp_dir", None):
-            zap_dir = Path(cfg.temp_dir) / "zap_daemon"
+            # Resolve to an absolute path because Popen runs with cwd=ZAP install dir
+            zap_dir = Path(cfg.temp_dir).resolve() / "zap_daemon"
             zap_dir.mkdir(parents=True, exist_ok=True)
             cmd.extend(["-dir", str(zap_dir)])
             try:
@@ -690,14 +704,15 @@ class ZapAdapter(BaseScannerAdapter):
         resp.raise_for_status()
         scan_id = str(resp.json().get("scan", "0"))
 
-        # Wait for spider to complete
+        # Wait for spider to complete (stops early as soon as 100%, or on runtime budget expiry)
         effective_cancel = cancel_check or self._cancel_check
         self._wait_for_spider(scan_id, timeout=spider_timeout, cancel_check=effective_cancel)
         if effective_cancel and effective_cancel():
             return []
 
-        # Wait for passive scan queue to drain
-        self._wait_for_passive_scan(timeout=passive_timeout, cancel_check=effective_cancel)
+        # Wait for passive scan queue to drain unless spider already exhausted the runtime budget
+        if not self.runtime_timed_out:
+            self._wait_for_passive_scan(timeout=passive_timeout, cancel_check=effective_cancel)
 
         return self.get_alerts(target_url)
 
@@ -713,6 +728,12 @@ class ZapAdapter(BaseScannerAdapter):
         Run ZAP active scan. Only call this when explicitly requested.
         Returns normalized alert dicts.
         """
+        if self._runtime_deadline is not None and time.monotonic() >= self._runtime_deadline:
+            self.runtime_timed_out = True
+            self.timed_out_stage = self.timed_out_stage or "Active scan"
+            logger.warning("[zap] Skipping active scan — runtime budget already elapsed")
+            return self.get_alerts(target_url)
+
         if timeout is None:
             try:
                 from backend.core.tool_config_loader import get_tool_config
@@ -800,20 +821,26 @@ class ZapAdapter(BaseScannerAdapter):
         cancel_check: Callable[[], bool] | None = None,
         stop_endpoint: str | None = None,
     ) -> None:
-        """Poll a ZAP status endpoint until complete, cancelled, or optional timeout."""
+        """Poll a ZAP status endpoint until complete, cancelled, or runtime budget elapsed."""
         effective_cancel = cancel_check or self._cancel_check
-        deadline = time.time() + timeout if (timeout is not None and timeout > 0) else None
-        while deadline is None or time.time() < deadline:
+        arg_deadline = time.monotonic() + timeout if (timeout is not None and timeout > 0) else None
+        deadlines = [d for d in (arg_deadline, self._runtime_deadline) if d is not None]
+        deadline = min(deadlines) if deadlines else None
+
+        def _stop_remote(reason: str) -> None:
+            if stop_endpoint:
+                try:
+                    requests.get(
+                        f"{self._base_url}{stop_endpoint}",
+                        params=params,
+                        timeout=5,
+                    )
+                except Exception as exc:
+                    logger.debug("[zap] %s stop endpoint failed: %s", reason, exc)
+
+        while deadline is None or time.monotonic() < deadline:
             if effective_cancel and effective_cancel():
-                if stop_endpoint:
-                    try:
-                        requests.get(
-                            f"{self._base_url}{stop_endpoint}",
-                            params=params,
-                            timeout=5,
-                        )
-                    except Exception as exc:
-                        logger.debug("[zap] Cancel stop endpoint failed: %s", exc)
+                _stop_remote("Cancel")
                 logger.info("[zap] %s cancelled", label)
                 return
             resp = requests.get(
@@ -824,7 +851,11 @@ class ZapAdapter(BaseScannerAdapter):
             if resp.ok and is_done(resp.json()):
                 return
             time.sleep(poll_interval)
-        logger.warning("[zap] %s did not complete within %ds", label, timeout)
+
+        _stop_remote("Timeout")
+        self.runtime_timed_out = True
+        self.timed_out_stage = label
+        logger.warning("[zap] %s reached runtime budget; stopping scan and preserving discovered alerts", label)
 
     def _wait_for_spider(
         self,
