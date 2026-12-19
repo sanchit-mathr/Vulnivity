@@ -1,21 +1,61 @@
 """Pydantic schemas for assessment API request and response models."""
 
+import re
 from datetime import datetime
+from ipaddress import ip_address, ip_network
 from typing import Annotated
+from urllib.parse import urlsplit, urlunsplit
 
-from pydantic import BaseModel, Field, HttpUrl, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from backend.database.models import AssessmentStatus, Environment, ScanProfile
+from backend.database.models import Environment, ScanProfile, ScopeType
+
+
+def normalize_host(value: str) -> str:
+    host = value.removesuffix(".").encode("idna").decode().lower()
+    try:
+        return str(ip_address(host))
+    except ValueError as exc:
+        if len(host) > 253 or re.fullmatch(r"[0-9.]+", host) or not all(
+            re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+            for label in host.split(".")
+        ):
+            raise ValueError("Invalid hostname") from exc
+        return host
 
 
 class ScopeEntryCreate(BaseModel):
-    scope_type: str
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+    scope_type: ScopeType
     scope_value: Annotated[str, Field(min_length=1, max_length=1024)]
     is_allowed: bool = True
     description: str | None = None
 
+    @model_validator(mode="after")
+    def normalize(self):
+        value = self.scope_value
+        if self.scope_type == "exclusion":
+            self.is_allowed = False
+        if self.scope_type == "url_path" or (self.scope_type == "exclusion" and value.startswith("/")):
+            if (not value.startswith("/") or "//" in value or any(c in value for c in "\\%?#*")
+                    or any(c.isspace() for c in value) or set(value.split("/")) & {".", ".."}):
+                raise ValueError("Use an absolute, literal path prefix")
+        elif self.scope_type == "ip_address":
+            self.scope_value = str(ip_address(value))
+        elif self.scope_type == "cidr" and self.is_allowed:
+            self.scope_value = str(ip_network(value))
+        elif self.scope_type in {"domain", "hostname", "exclusion"}:
+            self.scope_value = normalize_host(value)
+        else:
+            raise ValueError("Unsupported scope restriction")
+        return self
 
-class ScopeEntryResponse(ScopeEntryCreate):
+
+class ScopeEntryResponse(BaseModel):
+    scope_type: str
+    scope_value: str
+    is_allowed: bool
+    description: str | None
     id: str
     assessment_id: str
     created_at: datetime
@@ -24,6 +64,7 @@ class ScopeEntryResponse(ScopeEntryCreate):
 
 
 class AssessmentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: Annotated[str, Field(min_length=1, max_length=255)]
     organization: Annotated[str, Field(min_length=1, max_length=255)]
     target_url: Annotated[str, Field(min_length=1, max_length=2048)]
@@ -37,22 +78,24 @@ class AssessmentCreate(BaseModel):
     @field_validator("target_url")
     @classmethod
     def validate_target_url(cls, v: str) -> str:
-        v = v.strip()
-        if not (v.startswith("http://") or v.startswith("https://")):
-            raise ValueError("Target URL must start with http:// or https://")
-        return v
-
-    @field_validator("authorization_confirmed")
-    @classmethod
-    def must_confirm_authorization(cls, v: bool) -> bool:
-        # Allow creation without confirmation so the form can save drafts,
-        # but scanning will be blocked until this is True.
-        return v
+        if "\\" in v or any(c.isspace() or ord(c) < 32 for c in v):
+            raise ValueError("Invalid target URL")
+        parsed = urlsplit(v)
+        if (parsed.scheme not in {"http", "https"} or not parsed.hostname
+                or parsed.username is not None or parsed.fragment or parsed.netloc.endswith(":")
+                or parsed.port == 0):
+            raise ValueError("Use an HTTP(S) URL without credentials or fragments")
+        host = normalize_host(parsed.hostname)
+        authority = f"[{host}]" if ":" in host else host
+        if parsed.port is not None:
+            authority += f":{parsed.port}"
+        return urlunsplit((parsed.scheme, authority, parsed.path, parsed.query, ""))
 
 
 class AssessmentUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
     name: Annotated[str, Field(min_length=1, max_length=255)] | None = None
-    organization: str | None = None
+    organization: Annotated[str, Field(min_length=1, max_length=255)] | None = None
     description: str | None = None
     environment: Environment | None = None
     scan_profile: ScanProfile | None = None

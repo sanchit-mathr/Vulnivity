@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
 from typing import Any
 
@@ -31,7 +32,7 @@ class HttpxAdapter(BaseScannerAdapter):
     """Wraps the projectdiscovery httpx CLI tool, with Python-library fallback."""
 
     EXECUTABLE_NAMES = ["httpx"]
-    DEFAULT_TIMEOUT = 60
+    DEFAULT_TIMEOUT: int | None = None
     PLATFORM_NOTES = "Install from https://github.com/projectdiscovery/httpx/releases"
 
     @property
@@ -39,21 +40,20 @@ class HttpxAdapter(BaseScannerAdapter):
         return "httpx"
 
     def _resolve_executable(self) -> str | None:
-        """Resolve httpx: explicit override → PATH → absolute fallback from config."""
+        """Resolve httpx: explicit override → config → PATH."""
         if self._executable_override:
             return self._executable_override
+        try:
+            from backend.config import settings
+            configured = settings.httpx_executable or settings.HTTPX_PATH
+        except Exception:
+            configured = ""
+        if configured and os.path.isfile(configured):
+            return configured
         import shutil
         found = shutil.which("httpx")
         if found:
             return found
-        # Fallback to absolute path from config
-        try:
-            from backend.config import settings
-            fallback = settings.HTTPX_PATH
-        except Exception:
-            fallback = ""
-        if fallback and os.path.isfile(fallback):
-            return fallback
         return None
 
     def _resolve_pd_httpx(self) -> str | None:
@@ -83,23 +83,33 @@ class HttpxAdapter(BaseScannerAdapter):
         if self._cached_availability is not None:
             return self._cached_availability
 
-        def _probe_exe(exe: str) -> bool:
-            """Return True if exe is projectdiscovery/httpx."""
+        def _probe_exe(exe: str) -> tuple[bool, str | None]:
+            """Return (is_pd_httpx, version_str)."""
             try:
                 probe = subprocess.run(
                     [exe, "-version"],
+                    stdin=subprocess.DEVNULL,
                     capture_output=True, text=True, timeout=5,
                 )
-                version_output = probe.stdout + probe.stderr
+                version_output = probe.stdout + "\n" + probe.stderr
                 if "projectdiscovery" not in version_output.lower() and "current version" not in version_output.lower():
                     logger.warning(
                         "httpx binary found but it appears to be the Python httpx CLI, "
                         "not projectdiscovery/httpx. Treating as unavailable."
                     )
-                    return False
-                return True
+                    return False, None
+                ansi_re = re.compile(r"\x1b\[[0-9;]*m")
+                version = next(
+                    (
+                        ansi_re.sub("", line).strip()
+                        for line in version_output.splitlines()
+                        if "current version" in line.lower()
+                    ),
+                    None,
+                )
+                return True, version
             except Exception:
-                return False
+                return False, None
 
         exe = self._resolve_executable()
         if exe is None:
@@ -112,21 +122,23 @@ class HttpxAdapter(BaseScannerAdapter):
             return result
 
         # First probe: whatever _resolve_executable found
-        if _probe_exe(exe):
-            result = ToolAvailability(available=True, executable_path=exe)
+        ok, version = _probe_exe(exe)
+        if ok:
+            result = ToolAvailability(available=True, executable_path=exe, version=version)
             self._cached_availability = result
             return result
 
         # PATH binary failed PD check — retry with absolute path from config
         try:
             from backend.config import settings
-            abs_path = settings.HTTPX_PATH
+            abs_path = settings.httpx_executable or settings.HTTPX_PATH
         except Exception:
             abs_path = ""
 
         if abs_path and os.path.isfile(abs_path) and abs_path != exe:
-            if _probe_exe(abs_path):
-                result = ToolAvailability(available=True, executable_path=abs_path)
+            ok, version = _probe_exe(abs_path)
+            if ok:
+                result = ToolAvailability(available=True, executable_path=abs_path, version=version)
                 self._cached_availability = result
                 return result
 
@@ -150,15 +162,17 @@ class HttpxAdapter(BaseScannerAdapter):
             "-u", target,
             "-json",
             "-silent",
+            "-duc",
             "-title",
             "-server",
             "-tech-detect",
             "-status-code",
             "-content-length",
             "-follow-redirects",
+            "-include-chain",
             "-timeout", str(config.get("timeout", 10)),
         ]
-        if config.get("include_response_headers"):
+        if config.get("include_response_headers", True):
             args += ["-include-response-header"]
         return args
 
@@ -181,6 +195,13 @@ class HttpxAdapter(BaseScannerAdapter):
         for item in parsed:
             if item.get("failed"):
                 continue
+            raw_headers = item.get("response_header") or item.get("header") or {}
+            normalized_headers: dict[str, str] = {}
+            if isinstance(raw_headers, dict):
+                for hk, hv in raw_headers.items():
+                    # httpx v1.13+ emits lowercase underscore keys like x_powered_by
+                    canonical_key = hk.replace("_", "-") if "_" in hk and "-" not in hk else hk
+                    normalized_headers[canonical_key] = str(hv)
             asset: dict[str, Any] = {
                 "type": "http_service",
                 "url": item.get("url") or item.get("input", ""),
@@ -194,7 +215,7 @@ class HttpxAdapter(BaseScannerAdapter):
                 "scheme": item.get("scheme"),
                 "cdn": item.get("cdn", False),
                 "technologies": item.get("tech") or [],
-                "response_headers": item.get("response_header") or {},
+                "response_headers": normalized_headers,
                 "redirect_chain": item.get("chain_status_codes") or [],
                 "discovery_source": "httpx",
             }

@@ -8,24 +8,29 @@ GET  /evidence/{id}/download        — download evidence file
 DELETE /evidence/{id}               — delete evidence item
 """
 
+import hashlib
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from pathlib import PureWindowsPath
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, field_serializer
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.core.event_manager import EventManager
 from backend.core.evidence_manager import (
+    _MAX_FILE_SIZE,
     delete_evidence_file,
     get_evidence_content,
     save_evidence_file,
     save_text_evidence,
 )
+from backend.core.finding_normalizer import _sanitize_text
 from backend.database.database import get_db
 from backend.database.models import Assessment, Evidence, EvidenceType, Finding
-from backend.database.repositories import AssessmentRepository
 
 logger = logging.getLogger("Vulnivity.api.evidence")
 router = APIRouter(tags=["Evidence"])
@@ -36,6 +41,7 @@ class EvidenceResponse(BaseModel):
     finding_id: str
     assessment_id: str
     evidence_type: str
+    source: str | None
     file_path: str | None
     file_hash: str | None
     description: str | None
@@ -43,6 +49,11 @@ class EvidenceResponse(BaseModel):
     sanitized: bool
     created_at: datetime
     model_config = {"from_attributes": True}
+
+    @field_serializer("content", "description")
+    def safe_text(self, value: str | None) -> str | None:
+        return _sanitize_text(value) if value else value
+
 
 
 @router.get("/findings/{finding_id}/evidence", response_model=list[EvidenceResponse])
@@ -91,10 +102,15 @@ async def add_evidence(
 
     file_path: str | None = None
     file_hash: str | None = None
-    stored_content: str | None = content
+    if file is not None and content:
+        raise HTTPException(422, "Submit one file or one note")
+    description = _sanitize_text(description)
+    stored_content = None
 
     if file is not None:
-        raw = await file.read()
+        raw = await file.read(_MAX_FILE_SIZE + 1)
+        if not raw:
+            raise HTTPException(status_code=400, detail="Empty evidence file")
         try:
             meta = save_evidence_file(
                 assessment_code=assessment_code,
@@ -104,16 +120,15 @@ async def add_evidence(
                 evidence_type=evidence_type,
             )
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         file_path = meta["file_path"]
         file_hash = meta["file_hash"]
         stored_content = None  # Don't duplicate file content in DB
-    elif content:
+    elif content and content.strip():
+        content = _sanitize_text(content)
+        stored_content = content
+        file_hash = hashlib.sha256(content.encode()).hexdigest()
         # Text-only evidence (HTTP captures, notes)
-        try:
-            ev_type = EvidenceType(evidence_type)
-        except ValueError:
-            ev_type = EvidenceType.MANUAL_NOTE
         # For short text, store inline in the content column
         # For longer text, save as a file too
         if len(content) > 5000:
@@ -129,6 +144,7 @@ async def add_evidence(
         ev_type_enum = EvidenceType.MANUAL_NOTE
 
     evidence = Evidence(
+        source="manual_upload" if file is not None else "analyst_note",
         finding_id=finding_id,
         assessment_id=finding.assessment_id,
         evidence_type=ev_type_enum,
@@ -136,12 +152,15 @@ async def add_evidence(
         file_hash=file_hash,
         description=description or None,
         content=stored_content,
-        sanitized=False,
-        created_at=datetime.now(timezone.utc),
+        sanitized=file is None,
+        created_at=datetime.now(UTC),
     )
     db.add(evidence)
     await db.flush()
     await db.refresh(evidence)
+    await EventManager(db, finding.assessment_id).log(
+        "evidence_added", f"Evidence added to {finding.finding_code}", finding_id=finding.id
+    )
 
     logger.info(
         "Evidence added to finding %s: type=%s file=%s",
@@ -170,15 +189,21 @@ async def download_evidence(evidence_id: str, db: AsyncSession = Depends(get_db)
         data = get_evidence_content(ev.file_path)
         if data is None:
             raise HTTPException(status_code=404, detail="Evidence file not found on disk")
-        filename = ev.file_path.split("/")[-1] if ev.file_path else "evidence"
+        if ev.file_hash and hashlib.sha256(data).hexdigest() != ev.file_hash:
+            raise HTTPException(409, "Evidence integrity check failed")
+        if ev.content or ev.evidence_type == EvidenceType.SCANNER_OUTPUT:
+            data = _sanitize_text(data.decode("utf-8", errors="replace")).encode()
+        filename = quote(PureWindowsPath(ev.file_path).name)
         return Response(
             content=data,
             media_type="application/octet-stream",
-            headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+            headers={"Content-Disposition": f"attachment; filename*=UTF-8''{filename}"},
         )
     elif ev.content:
+        if ev.file_hash and hashlib.sha256(ev.content.encode()).hexdigest() != ev.file_hash:
+            raise HTTPException(409, "Evidence integrity check failed")
         return Response(
-            content=ev.content.encode("utf-8"),
+            content=_sanitize_text(ev.content).encode("utf-8"),
             media_type="text/plain",
             headers={"Content-Disposition": 'attachment; filename="evidence.txt"'},
         )
@@ -193,77 +218,12 @@ async def delete_evidence(evidence_id: str, db: AsyncSession = Depends(get_db)) 
         raise HTTPException(status_code=404, detail="Evidence not found")
     if ev.file_path:
         delete_evidence_file(ev.file_path)
+    await EventManager(db, ev.assessment_id).log("evidence_deleted", f"Evidence {ev.id} removed from finding {ev.finding_id}", finding_id=ev.finding_id)
     await db.delete(ev)
     await db.flush()
 
 
-@router.post(
-    "/findings/{finding_id}/capture-evidence",
-    response_model=EvidenceResponse,
-    status_code=status.HTTP_201_CREATED,
-)
-async def capture_evidence(
-    finding_id: str,
-    db: AsyncSession = Depends(get_db),
-) -> EvidenceResponse:
-    """
-    4f: Capture evidence from the finding's affected URL.
-
-    Sends an HTTP GET to the affected URL (scope is not checked here — the URL
-    came from an already-scoped finding), captures response headers and a
-    truncated body (first 4096 bytes), and stores them as evidence.
-    """
-    import httpx as _httpx
-
-    finding_result = await db.execute(select(Finding).where(Finding.id == finding_id))
-    finding = finding_result.scalar_one_or_none()
-    if finding is None:
-        raise HTTPException(status_code=404, detail="Finding not found")
-
-    target_url = finding.affected_endpoint
-    if not target_url:
-        raise HTTPException(status_code=400, detail="Finding has no affected endpoint to probe")
-
-    assessment_result = await db.execute(
-        select(Assessment.assessment_code).where(Assessment.id == finding.assessment_id)
-    )
-    assessment_code = assessment_result.scalar_one_or_none()
-    if not assessment_code:
-        raise HTTPException(status_code=404, detail="Assessment not found")
-
-    # Probe the target
-    try:
-        async with _httpx.AsyncClient(
-            follow_redirects=True, timeout=10, verify=False  # noqa: S501
-        ) as client:
-            response = await client.get(target_url, headers={"User-Agent": "Vulnivity-EvidenceCapture/1.0"})
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"Could not reach target URL: {exc}")
-
-    # Build capture content: status line + headers + truncated body
-    headers_text = "\n".join(f"{k}: {v}" for k, v in response.headers.items())
-    body_preview = response.text[:4096]
-    captured_content = (
-        f"HTTP {response.status_code} {response.reason_phrase}\n"
-        f"{headers_text}\n\n"
-        f"[Body (first 4096 bytes)]\n{body_preview}"
-    )
-
-    description = f"Captured evidence from {target_url} (HTTP {response.status_code})"
-
-    evidence = Evidence(
-        finding_id=finding_id,
-        assessment_id=finding.assessment_id,
-        evidence_type=EvidenceType.HTTP_RESPONSE,
-        file_path=None,
-        file_hash=None,
-        description=description,
-        content=captured_content,
-        sanitized=False,
-    )
-    db.add(evidence)
-    await db.flush()
-    await db.refresh(evidence)
-
-    logger.info("Evidence captured from %s for finding %s", target_url, finding_id)
-    return EvidenceResponse.model_validate(evidence)
+@router.post("/findings/{finding_id}/capture-evidence", deprecated=True)
+async def capture_evidence(finding_id: str) -> None:
+    """Remote capture is disabled because finding URLs are user-controlled."""
+    raise HTTPException(status_code=410, detail="Upload a file or add a note instead.")

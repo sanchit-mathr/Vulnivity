@@ -1,59 +1,71 @@
-# Vulnivity external tool configuration
-# Paths can be overridden in .env
+# Vulnivity external tool configuration (authoritative)
+# Executable paths can be overridden in .env
 
 tools:
   zap:
     name: "OWASP ZAP"
     executable: ""  # Set in .env or leave blank to find in PATH
     version_args: ["-version"]
-    timeout_seconds: 300
+    port: 8090
+    timeout_seconds: 0
+    spider_timeout_seconds: 0
+    passive_scan_timeout_seconds: 0
+    active_scan_timeout_seconds: 0
     platform_notes: "Requires Java. On Windows, use ZAP GUI or WSL2."
 
   nuclei:
     name: "Nuclei"
     executable: ""
     version_args: ["-version"]
-    timeout_seconds: 300
+    timeout_seconds: 0
     approved_tags:
       - cve
-      - misconfig
-      - exposures
-      - tech
-      - info
+      - exposure
+      - misconfiguration
+      - takeover
+      - vulnerabilities
     excluded_tags:
       - dos
       - fuzz
-      - bruteforce
+      - brute-force
       - intrusive
 
   nmap:
     name: "Nmap"
     executable: ""
     version_args: ["--version"]
-    timeout_seconds: 120
-    default_flags: ["-sV", "--top-ports", "100", "-T3"]
+    timeout_seconds: 0
+    default_ports: "21,22,23,25,53,80,110,111,135,139,143,443,445,993,995,1723,3306,3389,5900,8080,8443,8888"
+    timing: "T3"
+    default_flags: ["-sV", "-sC", "--open", "-T3"]
 
   subfinder:
     name: "Subfinder"
     executable: ""
     version_args: ["-version"]
-    timeout_seconds: 120
+    timeout_seconds: 0
+    rate_limit: 10
 
   httpx:
     name: "httpx"
     executable: ""
     version_args: ["-version"]
-    timeout_seconds: 60
+    timeout_seconds: 0
+    follow_redirects: true
 
   katana:
     name: "Katana"
     executable: ""
     version_args: ["-version"]
-    timeout_seconds: 180
+    depth: 3
+    concurrency: 10
+    rate_limit: 10
+    timeout_seconds: 0
+    max_urls: 300
 
   testssl:
     name: "testssl.sh"
     executable: ""
     version_args: ["--version"]
-    timeout_seconds: 120
+    timeout_seconds: 0
     platform_notes: "Requires bash. On Windows, use WSL2."

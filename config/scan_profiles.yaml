@@ -16,7 +16,7 @@ profiles:
       - nuclei_passive
     rate_limit_rps: 5
     max_requests: 500
-    max_duration_seconds: 1800
+    max_duration_seconds: 0
 
   standard:
     name: "Standard Assessment"
@@ -31,7 +31,7 @@ profiles:
       - known_vulnerability_checks
     rate_limit_rps: 10
     max_requests: 2000
-    max_duration_seconds: 3600
+    max_duration_seconds: 0
 
   comprehensive:
     name: "Comprehensive Assessment"
@@ -46,7 +46,7 @@ profiles:
       - expanded_cve_intelligence
     rate_limit_rps: 10
     max_requests: 5000
-    max_duration_seconds: 7200
+    max_duration_seconds: 0
 
 # Always disabled regardless of profile
 disabled_checks:

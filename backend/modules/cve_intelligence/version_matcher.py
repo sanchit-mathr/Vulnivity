@@ -18,7 +18,6 @@ from __future__ import annotations
 import logging
 import re
 from dataclasses import dataclass, field
-from typing import Any
 
 logger = logging.getLogger("Vulnivity.modules.cve.version_matcher")
 
@@ -52,7 +51,17 @@ def _parse_version(v: str) -> tuple[int, ...]:
 
 
 def _version_lte(v1: str, v2: str) -> bool:
-    """Return True if v1 <= v2 (lexicographic fallback for non-numeric parts)."""
+    """Return True if v1 <= v2.
+
+    Attempts packaging.version.Version for semver-compatible strings first;
+    falls back to integer-tuple comparison, then lexicographic comparison for
+    non-numeric version strings.
+    """
+    try:
+        from packaging.version import Version
+        return Version(v1) <= Version(v2)
+    except Exception as exc:
+        logger.debug("Semver comparison fallback for %s <= %s: %s", v1, v2, exc)
     try:
         return _parse_version(v1) <= _parse_version(v2)
     except Exception:

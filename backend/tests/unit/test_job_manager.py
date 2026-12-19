@@ -1,7 +1,9 @@
 """Unit tests for the background job manager."""
 
 import asyncio
+
 import pytest
+
 from backend.core.job_manager import JobManager
 
 
@@ -119,3 +121,18 @@ async def test_cleanup_after_completion():
 
     assert not jm.is_running("finish-job")
     assert jm.running_count == 0
+
+
+@pytest.mark.asyncio
+async def test_cancel_before_first_tick_releases_slot():
+    import inspect
+
+    manager = JobManager(max_concurrent=1)
+    work = asyncio.sleep(10)
+    assert await manager.submit("early", work)
+    await manager.cancel_all()
+    assert manager.running_count == 0
+    assert inspect.getcoroutinestate(work) == inspect.CORO_CLOSED
+    assert await manager.submit("next", asyncio.sleep(0))
+    await manager.wait_for("next")
+    assert manager.running_count == 0

@@ -1,13 +1,11 @@
 """Unit tests for CVE intelligence modules (no network calls)."""
 
-import pytest
+from backend.modules.cve_intelligence.cisa_kev_client import is_known_exploited
 from backend.modules.cve_intelligence.version_matcher import (
-    match_cves_to_technology,
     _parse_version,
     _version_lte,
-    CVEMatch,
+    match_cves_to_technology,
 )
-from backend.modules.cve_intelligence.cisa_kev_client import is_known_exploited
 
 
 class TestVersionParsing:

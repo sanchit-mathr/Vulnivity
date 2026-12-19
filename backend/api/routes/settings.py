@@ -2,7 +2,7 @@
 
 import logging
 
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -13,7 +13,7 @@ logger = logging.getLogger("Vulnivity.api.settings")
 router = APIRouter(prefix="/settings", tags=["Settings"])
 
 # Settings that must never be returned to the frontend
-_SENSITIVE_KEYS = {"secret_key", "nvd_api_key"}
+_SENSITIVE_KEYS = {"secret_key", "nvd_api_key", "zap_api_key"}
 
 # Default settings with descriptions
 _DEFAULTS: dict[str, tuple[str, str]] = {
@@ -21,7 +21,7 @@ _DEFAULTS: dict[str, tuple[str, str]] = {
     "default_scan_profile": ("passive", "Default scan profile for new assessments"),
     "request_rate_limit": ("10", "Maximum HTTP requests per second during scans"),
     "max_concurrent_jobs": ("2", "Maximum simultaneous scan jobs"),
-    "max_scan_duration": ("3600", "Maximum scan duration in seconds"),
+    "max_scan_duration": ("0", "Maximum scan duration in seconds (0 = unlimited)"),
     "report_organization": ("", "Organization name for report cover pages"),
     "report_classification": ("CONFIDENTIAL", "Default report classification label"),
     "log_retention_days": ("30", "Number of days to retain log files"),
@@ -35,7 +35,7 @@ async def get_settings(db: AsyncSession = Depends(get_db)) -> dict:
     """Return all non-sensitive application settings."""
     result = await db.execute(select(AppSettings))
     rows = result.scalars().all()
-    stored = {row.key: row.value for row in rows if row.key not in _SENSITIVE_KEYS}
+    stored = {row.key: row.value for row in rows if row.key.casefold() not in _SENSITIVE_KEYS}
 
     # Merge with defaults for any keys not yet stored
     merged = {}
@@ -55,8 +55,19 @@ async def update_setting(
     db: AsyncSession = Depends(get_db),
 ) -> dict:
     """Update a single application setting."""
-    if key in _SENSITIVE_KEYS:
-        return {"error": "This setting cannot be updated through the API"}
+    if key not in _DEFAULTS or key in _SENSITIVE_KEYS:
+        raise HTTPException(400, "Unknown or protected setting")
+    if key == "default_scan_profile" and value not in {"passive", "standard", "comprehensive"}:
+        raise HTTPException(422, "Invalid profile")
+    if key == "max_scan_duration":
+        if not value.isdecimal() or len(value) > 9 or int(value) < 0:
+            raise HTTPException(422, "Expected a non-negative integer (0 for unlimited)")
+    elif key in {"request_rate_limit", "max_concurrent_jobs",
+                 "log_retention_days", "evidence_retention_days"}:
+        if not value.isdecimal() or len(value) > 9 or int(value) < 1:
+            raise HTTPException(422, "Expected a positive integer")
+    if key.startswith("report_") and (len(value) > 255 or (key == "report_classification" and not value.strip())):
+        raise HTTPException(422, "Invalid report setting")
 
     result = await db.execute(select(AppSettings).where(AppSettings.key == key))
     setting = result.scalar_one_or_none()

@@ -1,3 +1,5 @@
+import ApplicationHealth from '../components/ApplicationHealth'
+import { api } from '../services/api'
 import { useState } from 'react'
 import { ShieldCheck } from 'lucide-react'
 
@@ -19,19 +21,10 @@ export default function Login({ onLogin }: Props) {
       const form = new URLSearchParams()
       form.set('username', username)
       form.set('password', password)
-      const res = await fetch('/api/v1/auth/token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: form.toString(),
-      })
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}))
-        throw new Error(data.detail ?? `HTTP ${res.status}`)
-      }
-      const data = await res.json()
+      const data = await api.post<{ access_token: string }>('/auth/token', form)
       onLogin(data.access_token)
-    } catch (err: any) {
-      setError(err.message ?? 'Login failed')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Login failed')
     } finally {
       setLoading(false)
     }
@@ -46,6 +39,7 @@ export default function Login({ onLogin }: Props) {
           </div>
           <h1 className="text-2xl font-bold text-white">Vulnivity</h1>
           <p className="text-sm text-gray-500 mt-1">Sign in to continue</p>
+          <div className="mt-2"><ApplicationHealth /></div>
         </div>
 
         <form onSubmit={submit} className="card space-y-4">

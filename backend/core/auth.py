@@ -14,7 +14,7 @@ Dependency:
 from __future__ import annotations
 
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer, OAuth2PasswordRequestForm
@@ -38,7 +38,7 @@ class TokenResponse(BaseModel):
 
 
 def _create_token(username: str) -> str:
-    expire = datetime.now(timezone.utc) + timedelta(minutes=_TOKEN_EXPIRE_MINUTES)
+    expire = datetime.now(UTC) + timedelta(minutes=_TOKEN_EXPIRE_MINUTES)
     payload = {"sub": username, "exp": expire}
     return jwt.encode(payload, settings.secret_key, algorithm=_ALGORITHM)
 
@@ -46,6 +46,7 @@ def _create_token(username: str) -> str:
 async def _get_admin_password(db) -> str | None:
     """Retrieve the admin password from app_settings table."""
     from sqlalchemy import select
+
     from backend.database.models import AppSettings
     result = await db.execute(select(AppSettings).where(AppSettings.key == "admin_password"))
     row = result.scalar_one_or_none()
@@ -96,8 +97,8 @@ async def require_auth(token: str = Depends(oauth2_scheme)) -> str:
     try:
         payload = jwt.decode(token, settings.secret_key, algorithms=[_ALGORITHM])
         username: str | None = payload.get("sub")
-        if username is None:
+        if username != "admin" or not payload.get("exp"):
             raise credentials_exception
         return username
-    except JWTError:
-        raise credentials_exception
+    except JWTError as exc:
+        raise credentials_exception from exc

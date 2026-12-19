@@ -11,10 +11,11 @@ import logging
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel
-from sqlalchemy import select
+from pydantic import BaseModel, field_serializer
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.api.display import display_location
 from backend.database.database import get_db
 from backend.database.models import Asset, CoverageEntry, Endpoint, Technology
 from backend.database.repositories import AssessmentRepository
@@ -27,16 +28,27 @@ router = APIRouter(tags=["Reconnaissance"])
 # Response schemas
 # ---------------------------------------------------------------------------
 
-class AssetResponse(BaseModel):
+class InventoryRecord(BaseModel):
+    evidence: str | None
+
+    @field_serializer("evidence")
+    def hide_unreviewed_text(self, value: str | None) -> str | None:
+        return "Withheld" if value else None
+
+
+class AssetResponse(InventoryRecord):
     id: str
     assessment_id: str
     asset_type: str
     asset_value: str
     discovery_source: str | None
     confidence: str | None
-    evidence: str | None
     discovered_at: datetime
     model_config = {"from_attributes": True}
+
+    @field_serializer("asset_value")
+    def location(self, value: str) -> str:
+        return display_location(value) or value
 
 
 class EndpointResponse(BaseModel):
@@ -53,15 +65,22 @@ class EndpointResponse(BaseModel):
     discovered_at: datetime
     model_config = {"from_attributes": True}
 
+    @field_serializer("url", "path")
+    def location(self, value: str) -> str:
+        return display_location(value) or value
 
-class TechnologyResponse(BaseModel):
+    @field_serializer("parameters")
+    def names_only(self, value: dict | None) -> dict | None:
+        return {key: "[hidden]" for key in value} if value else value
+
+
+class TechnologyResponse(InventoryRecord):
     id: str
     assessment_id: str
     technology_name: str
     version: str | None
     detection_source: str | None
     confidence: str | None
-    evidence: str | None
     detected_at: datetime
     model_config = {"from_attributes": True}
 
@@ -91,7 +110,7 @@ async def list_assets(
     if not await repo.get_by_id(assessment_id):
         raise HTTPException(status_code=404, detail="Assessment not found")
 
-    q = select(Asset).where(Asset.assessment_id == assessment_id).order_by(Asset.discovered_at)
+    q = select(Asset).where(Asset.assessment_id == assessment_id).order_by(Asset.discovered_at, Asset.id)
     if asset_type:
         q = q.where(Asset.asset_type == asset_type)
     q = q.offset(skip).limit(limit)
@@ -111,7 +130,7 @@ async def list_endpoints(
     if not await repo.get_by_id(assessment_id):
         raise HTTPException(status_code=404, detail="Assessment not found")
 
-    q = select(Endpoint).where(Endpoint.assessment_id == assessment_id).order_by(Endpoint.discovered_at)
+    q = select(Endpoint).where(Endpoint.assessment_id == assessment_id).order_by(Endpoint.discovered_at, Endpoint.id)
     if method:
         q = q.where(Endpoint.http_method == method.upper())
     q = q.offset(skip).limit(limit)
@@ -122,6 +141,8 @@ async def list_endpoints(
 @router.get("/assessments/{assessment_id}/technologies", response_model=list[TechnologyResponse])
 async def list_technologies(
     assessment_id: str,
+    skip: int = Query(default=0, ge=0),
+    limit: int = Query(default=200, ge=1, le=1000),
     db: AsyncSession = Depends(get_db),
 ) -> list[TechnologyResponse]:
     repo = AssessmentRepository(db)
@@ -131,7 +152,8 @@ async def list_technologies(
     result = await db.execute(
         select(Technology)
         .where(Technology.assessment_id == assessment_id)
-        .order_by(Technology.detected_at)
+        .order_by(Technology.detected_at, Technology.id)
+        .offset(skip).limit(limit)
     )
     return [TechnologyResponse.model_validate(t) for t in result.scalars().all()]
 
@@ -173,7 +195,6 @@ async def recon_summary(
     assessment_id: str,
     db: AsyncSession = Depends(get_db),
 ) -> ReconSummaryResponse:
-    from sqlalchemy import func
     repo = AssessmentRepository(db)
     if not await repo.get_by_id(assessment_id):
         raise HTTPException(status_code=404, detail="Assessment not found")
@@ -192,11 +213,14 @@ async def recon_summary(
         select(func.count(Endpoint.id)).where(Endpoint.assessment_id == assessment_id)
     )).scalar_one()
 
+    tech_count = await db.scalar(
+        select(func.count(Technology.id)).where(Technology.assessment_id == assessment_id)
+    )
     # Technology list
     tech_rows = await db.execute(
         select(Technology.technology_name)
         .where(Technology.assessment_id == assessment_id)
-        .order_by(Technology.detected_at)
+        .order_by(Technology.detected_at, Technology.id).limit(10)
     )
     techs = [row[0] for row in tech_rows]
 
@@ -204,7 +228,7 @@ async def recon_summary(
         assessment_id=assessment_id,
         assets_total=assets_total,
         endpoints_total=ep_count,
-        technologies_total=len(techs),
+        technologies_total=tech_count or 0,
         asset_types=asset_types,
-        top_technologies=techs[:10],
+        top_technologies=techs,
     )

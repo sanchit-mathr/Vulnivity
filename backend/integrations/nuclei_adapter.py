@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import subprocess
 from typing import Any
 
@@ -27,7 +28,7 @@ _DEFAULT_EXCLUDED_TAGS = ["dos", "fuzz", "brute-force", "intrusive"]
 
 class NucleiAdapter(BaseScannerAdapter):
     EXECUTABLE_NAMES = ["nuclei"]
-    DEFAULT_TIMEOUT = 300
+    DEFAULT_TIMEOUT: int | None = None
     PLATFORM_NOTES = "Install from https://github.com/projectdiscovery/nuclei/releases"
 
     @property
@@ -39,20 +40,20 @@ class NucleiAdapter(BaseScannerAdapter):
     # ------------------------------------------------------------------
 
     def _resolve_executable(self) -> str | None:
-        """Resolve nuclei: explicit override → PATH → absolute fallback from config."""
+        """Resolve nuclei: explicit override → config → PATH."""
         if self._executable_override:
             return self._executable_override
+        try:
+            from backend.config import settings
+            configured = settings.nuclei_executable or settings.NUCLEI_PATH
+        except Exception:
+            configured = ""
+        if configured and os.path.isfile(configured):
+            return configured
         import shutil
         found = shutil.which("nuclei")
         if found:
             return found
-        try:
-            from backend.config import settings
-            fallback = settings.NUCLEI_PATH
-        except Exception:
-            fallback = ""
-        if fallback and os.path.isfile(fallback):
-            return fallback
         return None
 
     # ------------------------------------------------------------------
@@ -79,21 +80,26 @@ class NucleiAdapter(BaseScannerAdapter):
         try:
             probe = subprocess.run(
                 [exe, "-version"],
+                stdin=subprocess.DEVNULL,
                 capture_output=True, text=True, timeout=10,
             )
-            combined = (probe.stdout + probe.stderr)
+            combined = (probe.stdout + "\n" + probe.stderr)
             combined_lower = combined.lower()
             # Nuclei prints "Nuclei Engine Version: vX.Y.Z" or similar
             if "nuclei" in combined_lower:
-                # Extract first non-empty line as version string
+                ansi_re = re.compile(r"\x1b\[[0-9;]*m")
+                lines = [
+                    ansi_re.sub("", line).strip() for line in combined.splitlines()
+                    if line.strip() and not line.strip().startswith(("WARNING:", "[ERR]", "[FTL]"))
+                ]
                 version = next(
-                    (line.strip() for line in combined.splitlines() if line.strip()),
-                    "unknown",
+                    (line for line in lines if "engine version" in line.lower()),
+                    lines[0] if lines else "unknown",
                 )
                 result = ToolAvailability(
                     available=True,
                     executable_path=exe,
-                    version=version,
+                    version=version[:120],
                 )
             else:
                 result = ToolAvailability(
@@ -131,15 +137,24 @@ class NucleiAdapter(BaseScannerAdapter):
         args = [
             exe,
             "-u", target,
-            "-json",
+            "-jsonl",
             "-silent",
+            "-duc",
         ]
+
+        if config.get("rate_limit"):
+            args += ["-rl", str(int(config["rate_limit"]))]
 
         # Excluded tags — default + any extras from config
         excluded_tags = list(_DEFAULT_EXCLUDED_TAGS)
         extra_excluded = config.get("extra_excluded_tags") or []
         excluded_tags.extend(extra_excluded)
-        args += ["-etags", ",".join(excluded_tags)]
+        args += ["-etags", ",".join(dict.fromkeys(excluded_tags))]
+
+        # Included tags — only added when explicitly configured
+        tags = config.get("tags") or []
+        if tags:
+            args += ["-tags", ",".join(dict.fromkeys(tags))]
 
         # Optional template paths — each as a separate -t argument
         template_paths = config.get("template_paths") or []
@@ -173,6 +188,7 @@ class NucleiAdapter(BaseScannerAdapter):
 
     def normalize_findings(self, parsed: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """Convert Nuclei JSONL records to Vulnivity finding dicts."""
+        _VALID_SEVERITIES = {"critical", "high", "medium", "low", "info", "unknown"}
         findings = []
         for item in parsed:
             info = item.get("info") or {}
@@ -189,16 +205,27 @@ class NucleiAdapter(BaseScannerAdapter):
                 or item.get("template_id_hash")
             )
 
+            raw_severity = (info.get("severity") or "unknown").lower()
+            severity = raw_severity if raw_severity in _VALID_SEVERITIES else "unknown"
+
+            # description and reference from info block
+            description = info.get("description") or ""
+            reference = info.get("reference") or []
+            if isinstance(reference, str):
+                reference = [reference]
+
             finding: dict[str, Any] = {
                 "template_id": item.get("template-id") or item.get("template_id", ""),
                 "template_name": info.get("name") or item.get("template-id") or "",
-                "severity": (info.get("severity") or "unknown").lower(),
+                "severity": severity,
                 "matched_url": item.get("host") or item.get("url") or matched_at,
                 "evidence": matched_at or curl_cmd or "",
                 "template_version": tmpl_version,
                 "matcher_name": matcher_name,
                 "tags": info.get("tags") or [],
                 "classification": info.get("classification") or {},
+                "description": description,
+                "references": reference,
                 "discovery_source": "nuclei",
             }
             findings.append(finding)
@@ -208,27 +235,18 @@ class NucleiAdapter(BaseScannerAdapter):
     # Convenience scan method
     # ------------------------------------------------------------------
 
-    async def scan(
+    async def scan_with_result(
         self,
         target: str,
         template_paths: list[str] | None = None,
         extra_args: list[str] | None = None,
         timeout: int | None = None,
         assessment_id: str | None = None,
-    ) -> list[dict[str, Any]]:
-        """
-        Run Nuclei against target.
-
-        Args:
-            target: URL or domain to scan.
-            template_paths: Optional list of template file/directory paths.
-            extra_args: Optional list of additional CLI arguments (each as separate element).
-            timeout: Override default timeout in seconds.
-            assessment_id: Assessment identifier for per-scan rate limiting.
-
-        Returns:
-            List of normalized finding dicts.
-        """
+        tags: list[str] | None = None,
+        extra_excluded_tags: list[str] | None = None,
+        rate_limit: int | None = None,
+    ) -> tuple[list[dict[str, Any]], ExecutionResult]:
+        """Run Nuclei and return both normalized findings and raw ExecutionResult."""
         config: dict[str, Any] = {}
         if template_paths:
             config["template_paths"] = template_paths
@@ -236,7 +254,46 @@ class NucleiAdapter(BaseScannerAdapter):
             config["extra_args"] = extra_args
         if assessment_id:
             config["assessment_id"] = assessment_id
+        if tags:
+            config["tags"] = tags
+        if extra_excluded_tags:
+            config["extra_excluded_tags"] = extra_excluded_tags
+        if rate_limit:
+            config["rate_limit"] = rate_limit
 
+        avail = self.check_availability()
         result = await self.execute(target, config=config, timeout=timeout)
+        if not result.tool_version and avail.version:
+            result.tool_version = avail.version
+        if not result.success and not result.error:
+            err_lower = (result.stderr or "").lower()
+            if "no templates" in err_lower or "could not find templates" in err_lower:
+                result.error = "No Nuclei templates found. Run 'nuclei -update-templates' to install templates."
         parsed = self.parse_output(result)
-        return self.normalize_findings(parsed)
+        return self.normalize_findings(parsed), result
+
+    async def scan(
+        self,
+        target: str,
+        template_paths: list[str] | None = None,
+        extra_args: list[str] | None = None,
+        timeout: int | None = None,
+        assessment_id: str | None = None,
+        tags: list[str] | None = None,
+        extra_excluded_tags: list[str] | None = None,
+        rate_limit: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """
+        Run Nuclei against target.
+        """
+        findings, _ = await self.scan_with_result(
+            target,
+            template_paths=template_paths,
+            extra_args=extra_args,
+            timeout=timeout,
+            assessment_id=assessment_id,
+            tags=tags,
+            extra_excluded_tags=extra_excluded_tags,
+            rate_limit=rate_limit,
+        )
+        return findings

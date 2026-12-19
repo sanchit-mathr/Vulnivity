@@ -14,10 +14,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import shutil
+import subprocess
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 logger = logging.getLogger("Vulnivity.integrations.base")
@@ -34,7 +36,7 @@ class ExecutionResult:
     error: str | None = None
     tool_name: str = ""
     tool_version: str | None = None
-    executed_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    executed_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 @dataclass
@@ -44,6 +46,7 @@ class ToolAvailability:
     executable_path: str | None = None
     error: str | None = None
     platform_notes: str | None = None
+    error_code: str | None = None
 
 
 class BaseScannerAdapter(ABC):
@@ -66,7 +69,7 @@ class BaseScannerAdapter(ABC):
 
     # Subclasses override these
     EXECUTABLE_NAMES: list[str] = []
-    DEFAULT_TIMEOUT: int = 120
+    DEFAULT_TIMEOUT: int | None = None
     PLATFORM_NOTES: str = ""
 
     def __init__(self, executable_override: str = "") -> None:
@@ -132,6 +135,42 @@ class BaseScannerAdapter(ABC):
                 return found
         return None
 
+    @staticmethod
+    def _probe_version(
+        cmd: list[str],
+        *,
+        timeout: int = 10,
+        skip_prefixes: tuple[str, ...] = ("WARNING:", "[FTL]", "[ERR]", "create config directory"),
+        prefer_contains: tuple[str, ...] = (),
+    ) -> str | None:
+        """Run a safe version probe with stdin=DEVNULL and return a clean version line."""
+        ansi_re = re.compile(r"\x1b\[[0-9;]*m")
+        try:
+            probe = subprocess.run(
+                cmd,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=timeout,
+            )
+            combined = (probe.stdout or "") + "\n" + (probe.stderr or "")
+            lines = [ansi_re.sub("", line).strip() for line in combined.splitlines()]
+            lines = [line for line in lines if line]
+            filtered = [
+                line for line in lines
+                if not any(line.startswith(p) for p in skip_prefixes)
+            ]
+            if not filtered:
+                return None
+            if prefer_contains:
+                for token in prefer_contains:
+                    for line in filtered:
+                        if token.lower() in line.lower():
+                            return line[:120]
+            return filtered[0][:120]
+        except Exception:
+            return None
+
     async def execute(
         self,
         target: str,
@@ -156,36 +195,42 @@ class BaseScannerAdapter(ABC):
             )
 
         args = self._build_arguments(target, config)
-        effective_timeout = timeout or self.DEFAULT_TIMEOUT
+        raw_timeout = self.DEFAULT_TIMEOUT if timeout is None else timeout
+        effective_timeout = raw_timeout if (raw_timeout is not None and raw_timeout > 0) else None
 
         # Apply per-assessment scan rate limiting if assessment_id is provided
         assessment_id = config.get("assessment_id")
         if assessment_id:
-            from backend.core.rate_limiter import get_scan_limiter_registry
             from backend.config import settings as _settings
+            from backend.core.rate_limiter import get_scan_limiter_registry
             registry = get_scan_limiter_registry()
             rate_limiter = await registry.get(assessment_id, float(_settings.request_rate_limit))
             await rate_limiter.acquire()
 
+        timeout_label = f"{effective_timeout}s" if effective_timeout is not None else "unlimited"
         logger.info(
-            "[%s] Executing: %s (timeout=%ds)",
+            "[%s] Executing: %s (timeout=%s)",
             self.tool_name,
             " ".join(str(a) for a in args[:6]),  # log first 6 tokens only
-            effective_timeout,
+            timeout_label,
         )
 
         start = asyncio.get_event_loop().time()
         try:
             proc = await asyncio.create_subprocess_exec(
                 *args,
+                stdin=asyncio.subprocess.DEVNULL,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
             try:
-                stdout_bytes, stderr_bytes = await asyncio.wait_for(
-                    proc.communicate(), timeout=effective_timeout
-                )
-            except asyncio.TimeoutError:
+                if effective_timeout is not None:
+                    stdout_bytes, stderr_bytes = await asyncio.wait_for(
+                        proc.communicate(), timeout=effective_timeout
+                    )
+                else:
+                    stdout_bytes, stderr_bytes = await proc.communicate()
+            except TimeoutError:
                 proc.kill()
                 await proc.communicate()
                 duration = asyncio.get_event_loop().time() - start

@@ -50,7 +50,7 @@ export default function NewFinding() {
     setError(null)
     setSubmitting(true)
     try {
-      const payload: any = {
+      const payload = {
         assessment_id: form.assessment_id,
         title: form.title.trim(),
         description: form.description || undefined,
@@ -71,8 +71,11 @@ export default function NewFinding() {
       }
       const created = await findingService.create(payload)
       navigate(`/findings/${created.id}`)
-    } catch (err: any) {
-      setError(err?.detail ?? 'Failed to create finding')
+    } catch (err: unknown) {
+      const msg = (err && typeof err === 'object' && 'detail' in err && typeof err.detail === 'string')
+        ? err.detail
+        : 'Failed to create finding'
+      setError(msg)
     } finally {
       setSubmitting(false)
     }

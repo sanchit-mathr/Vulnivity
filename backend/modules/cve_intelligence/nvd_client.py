@@ -15,9 +15,8 @@ from __future__ import annotations
 import gzip
 import json
 import logging
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
 
 import httpx
 
@@ -38,8 +37,8 @@ def _cache_path(keyword: str) -> Path:
 def _is_fresh(path: Path, ttl_hours: int) -> bool:
     if not path.exists():
         return False
-    mtime = datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
-    return datetime.now(timezone.utc) - mtime < timedelta(hours=ttl_hours)
+    mtime = datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
+    return datetime.now(UTC) - mtime < timedelta(hours=ttl_hours)
 
 
 def _load_cache(path: Path) -> list[dict] | None:

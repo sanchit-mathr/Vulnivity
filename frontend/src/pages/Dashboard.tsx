@@ -27,7 +27,7 @@ function StatCard({
   color,
 }: {
   label: string
-  value: number
+  value: number | undefined
   icon: React.ElementType
   color: string
 }) {
@@ -37,7 +37,7 @@ function StatCard({
         <Icon size={20} className="text-white" />
       </div>
       <div>
-        <p className="text-2xl font-bold text-white">{value}</p>
+        <p className="text-2xl font-bold text-white">{value ?? '—'}</p>
         <p className="text-sm text-gray-400">{label}</p>
       </div>
     </div>
@@ -48,9 +48,9 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true)
   const [stats, setStats] = useState<AssessmentStats | null>(null)
   const [severityStats, setSeverityStats] = useState<SeverityStats | null>(null)
-  const [recentAssessments, setRecentAssessments] = useState<Assessment[]>([])
-  const [recentFindings, setRecentFindings] = useState<Finding[]>([])
-  const [tools, setTools] = useState<ToolStatus[]>([])
+  const [recentAssessments, setRecentAssessments] = useState<Assessment[] | null>(null)
+  const [recentFindings, setRecentFindings] = useState<Finding[] | null>(null)
+  const [tools, setTools] = useState<ToolStatus[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -65,13 +65,17 @@ export default function Dashboard() {
             api.get<{ tools: ToolStatus[] }>('/tools/status'),
           ])
 
+        if ([statsData, findingsStatsData, assessmentsData, findingsData, toolsData].every(item => item.status === 'rejected')) {
+          setError('Dashboard data is unavailable. Check connection status and reload.')
+          return
+        }
         if (statsData.status === 'fulfilled') setStats(statsData.value)
         if (findingsStatsData.status === 'fulfilled') setSeverityStats(findingsStatsData.value)
         if (assessmentsData.status === 'fulfilled')
           setRecentAssessments(assessmentsData.value.items)
         if (findingsData.status === 'fulfilled') setRecentFindings(findingsData.value.items)
         if (toolsData.status === 'fulfilled') setTools(toolsData.value.tools)
-      } catch (err) {
+      } catch {
         setError('Failed to load dashboard data. Is the backend running?')
       } finally {
         setLoading(false)
@@ -109,10 +113,10 @@ export default function Dashboard() {
 
       {/* Assessment stats */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <StatCard label="Total Assessments" value={stats?.total ?? 0} icon={ClipboardList} color="bg-blue-700" />
-        <StatCard label="Running" value={stats?.running ?? 0} icon={Clock} color="bg-yellow-700" />
-        <StatCard label="Completed" value={stats?.completed ?? 0} icon={CheckCircle2} color="bg-green-700" />
-        <StatCard label="Failed" value={stats?.failed ?? 0} icon={XCircle} color="bg-red-700" />
+        <StatCard label="Total Assessments" value={stats?.total} icon={ClipboardList} color="bg-blue-700" />
+        <StatCard label="Running" value={stats?.running} icon={Clock} color="bg-yellow-700" />
+        <StatCard label="Completed" value={stats?.completed} icon={CheckCircle2} color="bg-green-700" />
+        <StatCard label="Failed" value={stats?.failed} icon={XCircle} color="bg-red-700" />
       </div>
 
       {/* Charts */}
@@ -140,7 +144,7 @@ export default function Dashboard() {
               View all
             </Link>
           </div>
-          {recentAssessments.length === 0 ? (
+          {recentAssessments === null ? <p className="text-sm text-red-300">Could not load this section.</p> : recentAssessments.length === 0 ? (
             <EmptyState
               icon={ClipboardList}
               title="No assessments yet"
@@ -178,7 +182,7 @@ export default function Dashboard() {
               View all
             </Link>
           </div>
-          {recentFindings.length === 0 ? (
+          {recentFindings === null ? <p className="text-sm text-red-300">Could not load this section.</p> : recentFindings.length === 0 ? (
             <EmptyState
               icon={AlertTriangle}
               title="No findings yet"
@@ -211,7 +215,7 @@ export default function Dashboard() {
           <Wrench size={16} className="text-gray-400" />
           <h2 className="text-sm font-semibold text-gray-300">Tool Availability</h2>
         </div>
-        {tools.length === 0 ? (
+        {tools === null ? <p className="text-sm text-red-300">Could not load this section.</p> : tools.length === 0 ? (
           <p className="text-sm text-gray-500">Tool status unavailable.</p>
         ) : (
           <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
@@ -235,7 +239,7 @@ export default function Dashboard() {
                 {tool.available ? (
                   <p className="text-xs text-gray-500 truncate">{tool.version ?? 'Installed'}</p>
                 ) : (
-                  <p className="text-xs text-gray-500">Not installed</p>
+                  <p className="text-xs text-gray-500">{tool.error_code ?? tool.readiness?.installation.replace(/_/g, ' ') ?? 'Unavailable'}</p>
                 )}
               </div>
             ))}

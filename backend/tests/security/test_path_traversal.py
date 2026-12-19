@@ -9,7 +9,6 @@ Windows backslash variants, URL-encoded sequences, and absolute paths.
 from __future__ import annotations
 
 import pytest
-from pathlib import Path
 
 import backend.core.evidence_manager as em_module
 

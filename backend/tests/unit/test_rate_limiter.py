@@ -1,8 +1,9 @@
 """Unit tests for the scan rate limiter token bucket."""
 
-import asyncio
 import time
+
 import pytest
+
 from backend.core.rate_limiter import ScanRateLimiter
 
 

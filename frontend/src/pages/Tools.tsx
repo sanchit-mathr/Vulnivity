@@ -78,7 +78,7 @@ export default function Tools() {
       <div>
         <h1 className="text-xl font-semibold text-white">Tool Availability</h1>
         <p className="text-sm text-gray-500 mt-0.5">
-          Status of external security tools. Missing tools disable related assessment modules.
+          Availability does not confirm that a tool completed an assessment.
         </p>
       </div>
 
@@ -88,6 +88,8 @@ export default function Tools() {
         </div>
       ) : error ? (
         <div className="card border-red-700 text-red-300">{error}</div>
+      ) : !tools.length ? (
+        <p role="status">Tool status unavailable.</p>
       ) : (
         <div className="space-y-3">
           {tools.map((tool) => (
@@ -96,7 +98,7 @@ export default function Tools() {
               className={`card flex items-start gap-4 ${tool.available ? '' : 'opacity-80'}`}
             >
               <div className="mt-0.5">
-                {tool.available ? (
+                {tool.readiness?.installation === 'installed' ? <Info size={20} /> : tool.available ? (
                   <CheckCircle size={20} className="text-green-400" />
                 ) : (
                   <XCircle size={20} className="text-gray-500" />
@@ -105,13 +107,14 @@ export default function Tools() {
               <div className="flex-1">
                 <div className="flex items-center gap-2">
                   <span className="font-medium text-gray-200">{tool.name}</span>
-                  {tool.available && (
+                  {tool.version && (
                     <span className="text-xs text-gray-500 font-mono">{tool.version}</span>
                   )}
                 </div>
-                {!tool.available && (
+                {!tool.available && (!tool.readiness || tool.error) && (
                   <p className="text-sm text-gray-500 mt-0.5">
-                    {tool.error ?? 'Not installed'}
+                    {tool.error_code && <code>{tool.error_code} — </code>}
+                    {tool.error || 'No status details provided.'}
                   </p>
                 )}
                 {tool.platform_notes && (
@@ -129,7 +132,8 @@ export default function Tools() {
                       : 'bg-gray-700 text-gray-400'
                   }`}
                 >
-                  {tool.available ? 'Available' : 'Not installed'}
+                  {tool.readiness ? tool.readiness.installation.replace(/_/g, ' ') :
+                    tool.available ? 'Available' : 'Unavailable'}
                 </span>
               </div>
             </div>

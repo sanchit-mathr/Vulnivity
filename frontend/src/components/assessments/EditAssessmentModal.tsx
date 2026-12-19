@@ -27,12 +27,12 @@ export default function EditAssessmentModal({ assessment, onClose, onSaved }: Pr
       const updated = await assessmentService.update(assessment.id, {
         name: name.trim(),
         organization: organization.trim(),
-        description: description.trim() || undefined,
+        description: description.trim(),
         scan_profile: scanProfile,
       })
       onSaved(updated)
-    } catch (err: any) {
-      setError(err?.detail ?? err?.message ?? 'Save failed.')
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Save failed.')
     } finally {
       setSaving(false)
     }
