@@ -317,3 +317,8 @@ class ToolManager:
 
 
 _BASE_CHECK_TOOL = ToolManager.check_tool
+
+
+def get_zap_adapter() -> ZapAdapter:
+    """Return the shared OWASP ZAP adapter instance."""
+    return _ADAPTER_MAP["zap"]

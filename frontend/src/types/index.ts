@@ -146,8 +146,15 @@ export interface ToolStatus {
     installation: 'not_installed' | 'installed' | 'configuration_invalid'
     error_code?: string | null
     readable: boolean
+    endpoint?: string
+    endpoint_error?: string | null
     runtime: string
+    java_executable?: string | null
+    java_version?: string | null
+    runtime_error?: string | null
     connectivity: string
+    daemon_running?: boolean
+    managed_daemon?: boolean
     assessment: string
   }
   name: string

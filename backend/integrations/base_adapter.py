@@ -204,7 +204,16 @@ class BaseScannerAdapter(ABC):
             from backend.config import settings as _settings
             from backend.core.rate_limiter import get_scan_limiter_registry
             registry = get_scan_limiter_registry()
-            rate_limiter = await registry.get(assessment_id, float(_settings.request_rate_limit))
+            configured_rate = config.get("rate_limit")
+            if configured_rate is None:
+                configured_rate = config.get("rate_limit_rps")
+            try:
+                rate_value = float(configured_rate) if configured_rate is not None else float(_settings.request_rate_limit)
+            except (TypeError, ValueError):
+                rate_value = float(_settings.request_rate_limit)
+            if rate_value <= 0:
+                rate_value = float(_settings.request_rate_limit)
+            rate_limiter = await registry.get(assessment_id, rate_value)
             await rate_limiter.acquire()
 
         timeout_label = f"{effective_timeout}s" if effective_timeout is not None else "unlimited"

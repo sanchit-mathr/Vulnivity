@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import time
 from pathlib import Path
 
 from backend.config import settings
@@ -154,3 +155,41 @@ def get_evidence_content(relative_path: str) -> bytes | None:
         return None
     except (ValueError, OSError):
         return None
+
+
+def cleanup_old_evidence(evidence_dir: Path, retention_days: int) -> list[str]:
+    """
+    Delete evidence files strictly inside evidence_dir older than retention_days.
+    Returns relative paths (POSIX-normalized) of deleted files.
+    """
+    if retention_days < 1 or not evidence_dir.is_dir():
+        return []
+    cutoff = time.time() - (retention_days * 86400)
+    base = evidence_dir.resolve()
+    removed: list[str] = []
+    for entry in base.rglob("*"):
+        if not entry.is_file() or entry.is_symlink():
+            continue
+        try:
+            resolved = entry.resolve()
+            if not resolved.is_relative_to(base):
+                continue
+            if entry.stat().st_mtime < cutoff:
+                rel = resolved.relative_to(base).as_posix()
+                entry.unlink()
+                removed.append(rel)
+        except OSError:
+            continue
+    # Remove empty subdirectories bottom-up
+    for subdir in sorted((p for p in base.rglob("*") if p.is_dir() and not p.is_symlink()), reverse=True):
+        try:
+            if subdir.resolve().is_relative_to(base) and not any(subdir.iterdir()):
+                subdir.rmdir()
+        except OSError:
+            continue
+    if removed:
+        logger.info(
+            "Evidence retention cleanup removed %d file(s) older than %d day(s)",
+            len(removed), retention_days,
+        )
+    return removed

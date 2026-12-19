@@ -159,6 +159,8 @@ class AssessmentOrchestrator:
 
     async def run(self) -> None:
         """Entry point called by the job manager as a background task."""
+        from backend.core.rate_limiter import get_scan_limiter_registry
+
         async with self._db_factory() as db:
             try:
                 await self._execute(db)
@@ -170,6 +172,8 @@ class AssessmentOrchestrator:
                                       f"Execution interrupted ({type(exc).__name__})")
                 await db.commit()
                 raise
+            finally:
+                await get_scan_limiter_registry().release(self._assessment_id)
 
     async def _terminate(self, db, canceled, reason):
         status = JobStatus.CANCELED if canceled else JobStatus.FAILED

@@ -487,3 +487,93 @@ async def test_operation_history(client, db_session, state, exit_code, counts, e
     assert "hidden" not in str(data)
     if reason:
         assert "Fixture reason" in row["message"] and d["error_code"].startswith("OP-")
+
+
+@pytest.mark.asyncio
+async def test_activity_history_multi_filter_params(client, db_session):
+    from backend.core.orchestrator import _make_job
+    from backend.database.models import (
+        ActivityLog,
+        Assessment,
+        Environment,
+        EventSeverity,
+        ScanProfile,
+    )
+
+    assessment = Assessment(
+        assessment_code="VAPT-MULTI-ACT",
+        name="Multi Filter Activity",
+        organization="Test Org",
+        target_url="https://example.com",
+        environment=Environment.STAGING,
+        scan_profile=ScanProfile.STANDARD,
+        authorization_confirmed=True,
+    )
+    db_session.add(assessment)
+    await db_session.flush()
+    aid = assessment.id
+    job_recon = _make_job(aid, "reconnaissance")
+    job_recon.tool_name = "subfinder"
+    job_vuln = _make_job(aid, "vulnerability_assessment")
+    job_vuln.tool_name = "nuclei"
+    db_session.add_all([job_recon, job_vuln])
+    await db_session.flush()
+
+    db_session.add_all([
+        ActivityLog(
+            assessment_id=aid,
+            job_id=job_recon.id,
+            event_type="recon_subdomains",
+            severity=EventSeverity.INFO,
+            message="Subdomains found",
+        ),
+        ActivityLog(
+            assessment_id=aid,
+            job_id=job_vuln.id,
+            event_type="mapping_warning",
+            severity=EventSeverity.WARNING,
+            message="Partial scan",
+        ),
+        ActivityLog(
+            assessment_id=aid,
+            job_id=job_vuln.id,
+            event_type="tool_outcome",
+            severity=EventSeverity.ERROR,
+            message="Nuclei failed",
+        ),
+    ])
+    await db_session.commit()
+
+    from typing import Any, cast
+
+    from httpx import ASGITransport, AsyncClient
+
+    from backend.main import app
+
+    async with AsyncClient(
+        transport=ASGITransport(app=cast(Any, app), client=("127.0.0.2", 50000)),
+        base_url="http://test",
+    ) as isolated_client:
+        resp = await isolated_client.get(
+            f"/api/v1/assessments/{aid}/activity",
+            params=[("severity", "info"), ("severity", "warning")],
+        )
+        assert resp.status_code == 200
+        assert {item["event_type"] for item in resp.json()["items"]} == {"recon_subdomains", "mapping_warning"}
+
+        resp_tools = await isolated_client.get(
+            f"/api/v1/assessments/{aid}/activity",
+            params=[("tool", "subfinder"), ("tool", "nuclei")],
+        )
+        assert resp_tools.status_code == 200
+        assert len(resp_tools.json()["items"]) == 3
+
+        resp_single = await isolated_client.get(
+            f"/api/v1/assessments/{aid}/activity",
+            params={"phase": "reconnaissance", "event_type": "recon_subdomains"},
+        )
+        assert resp_single.status_code == 200
+        assert [item["event_type"] for item in resp_single.json()["items"]] == ["recon_subdomains"]
+
+        bad = await isolated_client.get(f"/api/v1/assessments/{aid}/activity", params={"phase": ""})
+        assert bad.status_code == 422

@@ -14,11 +14,35 @@ import Tools from './pages/Tools'
 import Settings from './pages/Settings'
 import Login from './pages/Login'
 import AssessmentComparison from './pages/AssessmentComparison'
+import { api } from './services/api'
+import { applyTheme, getStoredTheme, normalizeTheme } from './theme'
 
 const TOKEN_KEY = 'vulnivity_token'
 
 export default function App() {
   const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_KEY))
+
+  useEffect(() => {
+    applyTheme(getStoredTheme())
+  }, [])
+
+  useEffect(() => {
+    if (!token) return
+    let active = true
+    api
+      .get<Record<string, { value: string }>>('/settings')
+      .then((data) => {
+        if (active && data.app_theme) {
+          applyTheme(normalizeTheme(data.app_theme.value))
+        }
+      })
+      .catch(() => {
+        // Keep currently cached theme if settings cannot be fetched yet
+      })
+    return () => {
+      active = false
+    }
+  }, [token])
 
   useEffect(() => {
     const expire = () => setToken(null)

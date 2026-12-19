@@ -6,6 +6,7 @@ Never logs passwords, tokens, or sensitive assessment data.
 import logging
 import logging.handlers
 import re
+import time
 from contextvars import ContextVar
 from pathlib import Path
 
@@ -75,3 +76,33 @@ def configure_logging(log_level: str, logs_dir: Path, max_bytes: int, backup_cou
     logging.getLogger("sqlalchemy.engine").setLevel(logging.WARNING)
 
     logging.getLogger("Vulnivity").info("Logging initialized at level %s", log_level)
+
+
+def cleanup_old_logs(logs_dir: Path, retention_days: int) -> int:
+    """Delete rotated log files in logs_dir older than retention_days. Returns count removed."""
+    if retention_days < 1 or not logs_dir.is_dir():
+        return 0
+    cutoff = time.time() - (retention_days * 86400)
+    base = logs_dir.resolve()
+    active_log = (base / "vulnivity.log").resolve()
+    removed = 0
+    for entry in base.iterdir():
+        if not entry.is_file() or entry.is_symlink():
+            continue
+        resolved = entry.resolve()
+        if not resolved.is_relative_to(base) or resolved == active_log:
+            continue
+        if not (entry.name.endswith(".log") or ".log." in entry.name):
+            continue
+        try:
+            if entry.stat().st_mtime < cutoff:
+                entry.unlink()
+                removed += 1
+        except OSError:
+            continue
+    if removed:
+        logging.getLogger("Vulnivity").info(
+            "Log retention cleanup removed %d file(s) older than %d day(s)",
+            removed, retention_days,
+        )
+    return removed

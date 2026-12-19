@@ -2,13 +2,40 @@
 @tailwind components;
 @tailwind utilities;
 
+:root,
+html.dark {
+  --surface-900: 13 17 23;
+  --surface-800: 22 27 34;
+  --surface-700: 33 38 45;
+  --surface-600: 48 54 61;
+  --surface-500: 72 79 88;
+  --accent: 88 166 255;
+  --accent-hover: 121 184 255;
+  color-scheme: dark;
+}
+
+html.light {
+  --surface-900: 246 248 250;
+  --surface-800: 255 255 255;
+  --surface-700: 240 243 246;
+  --surface-600: 208 215 222;
+  --surface-500: 175 184 193;
+  --accent: 9 105 218;
+  --accent-hover: 5 80 174;
+  color-scheme: light;
+}
+
 @layer base {
   html {
     @apply bg-surface-900 text-gray-100;
   }
 
+  html.light {
+    color: #1f2328;
+  }
+
   body {
-    @apply font-sans antialiased;
+    @apply font-sans antialiased bg-surface-900;
   }
 
   * {
@@ -46,19 +73,22 @@
   }
 
   .btn-primary {
-    @apply bg-accent hover:bg-accent-hover text-white px-4 py-2 rounded-md 
+    @apply bg-accent hover:bg-accent-hover px-4 py-2 rounded-md 
            font-medium transition-colors duration-150 disabled:opacity-50 
            disabled:cursor-not-allowed;
+    color: #ffffff;
   }
 
   .btn-secondary {
     @apply bg-surface-700 hover:bg-surface-600 text-gray-200 px-4 py-2 rounded-md 
-           font-medium transition-colors duration-150 border border-surface-500;
+           font-medium transition-colors duration-150 border border-surface-500
+           disabled:opacity-50 disabled:cursor-not-allowed disabled:hover:bg-surface-700;
   }
 
   .btn-danger {
-    @apply bg-red-700 hover:bg-red-600 text-white px-4 py-2 rounded-md 
+    @apply bg-red-700 hover:bg-red-600 px-4 py-2 rounded-md 
            font-medium transition-colors duration-150;
+    color: #ffffff;
   }
 
   .input {
@@ -67,7 +97,200 @@
            focus:ring-2 focus:ring-accent focus:border-transparent w-full;
   }
 
+  select.input option {
+    background-color: rgb(var(--surface-800));
+    color: #e6edf3;
+  }
+
   .label {
     @apply block text-sm font-medium text-gray-300 mb-1;
   }
+}
+
+/* Light theme readability overrides for dark-first utility classes */
+html.light .card {
+  box-shadow: 0 1px 2px rgba(31, 35, 40, 0.04);
+}
+
+html.light .btn-secondary {
+  color: #1f2328;
+}
+
+html.light .input {
+  background-color: #ffffff;
+  color: #1f2328;
+}
+
+html.light .input::placeholder {
+  color: #656d76;
+}
+
+html.light select.input option {
+  background-color: #ffffff;
+  color: #1f2328;
+}
+
+html.light .label {
+  color: #1f2328;
+}
+
+html.light .text-gray-100,
+html.light .text-gray-200 {
+  color: #1f2328;
+}
+
+html.light .text-gray-300 {
+  color: #32383f;
+}
+
+html.light .text-gray-400 {
+  color: #4b5563;
+}
+
+html.light .text-gray-500 {
+  color: #57606a;
+}
+
+html.light .text-gray-600 {
+  color: #656d76;
+}
+
+html.light .hover\:text-gray-100:hover,
+html.light .hover\:text-gray-200:hover,
+html.light .hover\:text-gray-300:hover,
+html.light .hover\:text-white:hover {
+  color: #1f2328;
+}
+
+html.light .text-white:not(.btn-primary):not(.btn-danger):not([class*="bg-blue-6"]):not([class*="bg-blue-7"]):not([class*="bg-red-6"]):not([class*="bg-red-7"]):not([class*="bg-green-6"]):not([class*="bg-green-7"]):not([class*="bg-orange-6"]):not([class*="bg-amber-6"]):not([class*="bg-purple-6"]):not([class*="bg-accent"]) {
+  color: #1f2328;
+}
+
+html.light [class*="bg-blue-6"] .text-white,
+html.light [class*="bg-blue-7"] .text-white,
+html.light [class*="bg-red-6"] .text-white,
+html.light [class*="bg-red-7"] .text-white,
+html.light [class*="bg-green-6"] .text-white,
+html.light [class*="bg-green-7"] .text-white,
+html.light [class*="bg-orange-6"] .text-white,
+html.light [class*="bg-amber-6"] .text-white,
+html.light [class*="bg-purple-6"] .text-white,
+html.light [class*="bg-yellow-6"] .text-white,
+html.light [class*="bg-indigo-6"] .text-white,
+html.light .btn-primary .text-white,
+html.light .btn-danger .text-white {
+  color: #ffffff;
+}
+
+html.light .bg-gray-950 {
+  background-color: #ffffff;
+}
+
+html.light .bg-gray-800 {
+  background-color: #eef1f5;
+}
+
+html.light .bg-gray-700,
+html.light .bg-gray-700\/50 {
+  background-color: #e6eaef;
+}
+
+html.light .bg-gray-600 {
+  background-color: #d8dee4;
+}
+
+html.light .border-gray-600 {
+  border-color: #c8d1da;
+}
+
+html.light .severity-critical {
+  background-color: #ffebe9;
+  color: #cf222e;
+  border-color: #ff8182;
+}
+
+html.light .severity-high {
+  background-color: #fff1e5;
+  color: #bc4c00;
+  border-color: #f0883e;
+}
+
+html.light .severity-medium {
+  background-color: #fff8c5;
+  color: #9a6700;
+  border-color: #d4a72c;
+}
+
+html.light .severity-low {
+  background-color: #ddf4ff;
+  color: #0969da;
+  border-color: #54aeff;
+}
+
+html.light .severity-informational {
+  background-color: #eaeef2;
+  color: #57606a;
+  border-color: #afb8c1;
+}
+
+html.light .text-green-400,
+html.light .text-green-300 {
+  color: #1a7f37;
+}
+
+html.light .text-yellow-400,
+html.light .text-yellow-300 {
+  color: #9a6700;
+}
+
+html.light .text-red-400,
+html.light .text-red-300,
+html.light .text-red-200 {
+  color: #cf222e;
+}
+
+html.light .text-blue-400,
+html.light .text-blue-300 {
+  color: #0969da;
+}
+
+html.light .text-amber-200,
+html.light .text-amber-300 {
+  color: #9a6700;
+}
+
+html.light .bg-red-900\/20,
+html.light .bg-red-900\/30 {
+  background-color: #ffebe9;
+}
+
+html.light .bg-yellow-900\/20,
+html.light .bg-yellow-900\/30 {
+  background-color: #fff8c5;
+}
+
+html.light .bg-green-900\/20,
+html.light .bg-green-900\/30 {
+  background-color: #dafbe1;
+}
+
+html.light .bg-blue-900\/20,
+html.light .bg-blue-900\/30 {
+  background-color: #ddf4ff;
+}
+
+html.light .border-red-700 {
+  border-color: #ff8182;
+}
+
+html.light .border-yellow-700 {
+  border-color: #d4a72c;
+}
+
+html.light .border-green-700 {
+  border-color: #4ac26b;
+}
+
+html.light .border-amber-700 {
+  border-color: #d4a72c;
 }

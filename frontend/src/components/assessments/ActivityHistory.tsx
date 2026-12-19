@@ -77,10 +77,149 @@ export function OperationOutcome({ row }: { row: Row }) {
   )
 }
 
+interface FilterOption {
+  value: string
+  label: string
+}
+
+interface MultiSelectProps {
+  label: string
+  placeholder: string
+  pluralNoun: string
+  options: FilterOption[]
+  selected: string[]
+  onToggle: (value: string) => void
+  onClear: () => void
+}
+
+function MultiSelectFilter({
+  label,
+  placeholder,
+  pluralNoun,
+  options,
+  selected,
+  onToggle,
+  onClear,
+}: MultiSelectProps) {
+  const [open, setOpen] = useState(false)
+  const containerRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    function onPointerDown(event: MouseEvent) {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setOpen(false)
+      }
+    }
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown)
+    }
+  }, [open])
+
+  const selectedLabels = selected.map(
+    val => options.find(opt => opt.value === val)?.label ?? val,
+  )
+  const buttonText =
+    selected.length === 0
+      ? placeholder
+      : selected.length === 1
+        ? selectedLabels[0]
+        : `${selected.length} ${pluralNoun}`
+
+  return (
+    <div ref={containerRef} className="relative">
+      <button
+        type="button"
+        aria-label={label}
+        aria-expanded={open}
+        aria-haspopup="listbox"
+        className="input w-auto text-sm flex items-center gap-2 text-left"
+        onClick={() => setOpen(prev => !prev)}
+      >
+        <span className={selected.length ? 'text-gray-100' : 'text-gray-300'}>{buttonText}</span>
+        <span aria-hidden="true" className="text-xs text-gray-400">▾</span>
+      </button>
+      {open && (
+        <div
+          role="listbox"
+          aria-label={label}
+          aria-multiselectable="true"
+          className="absolute left-0 mt-1 z-20 min-w-52 max-h-60 overflow-y-auto rounded-md border border-surface-500 bg-surface-800 p-1.5 shadow-lg space-y-1"
+        >
+          <div className="flex items-center justify-between px-2 py-1 border-b border-surface-600 text-xs text-gray-400">
+            <span>{selected.length ? `${selected.length} selected` : 'Select one or more'}</span>
+            {selected.length > 0 && (
+              <button
+                type="button"
+                className="text-accent hover:underline"
+                onClick={() => {
+                  onClear()
+                  setOpen(false)
+                }}
+              >
+                All
+              </button>
+            )}
+          </div>
+          {options.length === 0 ? (
+            <p className="px-2 py-1.5 text-xs text-gray-500">No options available</p>
+          ) : (
+            options.map(opt => {
+              const checked = selected.includes(opt.value)
+              return (
+                <label
+                  key={opt.value}
+                  className="flex items-center gap-2 px-2 py-1 rounded text-sm text-gray-200 hover:bg-surface-700 cursor-pointer select-none"
+                >
+                  <input
+                    type="checkbox"
+                    className="rounded border-surface-500 bg-surface-700 text-accent focus:ring-accent"
+                    checked={checked}
+                    onChange={() => onToggle(opt.value)}
+                  />
+                  <span className="truncate">{opt.label}</span>
+                </label>
+              )
+            })
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+interface ActivityFilters {
+  severity: string[]
+  event_type: string[]
+  phase: string[]
+  tool: string[]
+  since: string
+  until: string
+}
+
+const emptyFilters: ActivityFilters = {
+  severity: [],
+  event_type: [],
+  phase: [],
+  tool: [],
+  since: '',
+  until: '',
+}
+
+const severityOptions: FilterOption[] = ['debug', 'info', 'warning', 'error', 'critical'].map(
+  level => ({ value: level, label: level }),
+)
+
 export default function ActivityHistory({ id, connection, running, progress }: Props) {
   const [page, setPage] = useState<Page | null>(null)
   const [anchors, setAnchors] = useState<string[]>([])
-  const [filters, setFilters] = useState({ severity: '', event_type: '', phase: '', tool: '', since: '', until: '' })
+  const [filters, setFilters] = useState<ActivityFilters>(emptyFilters)
   const [revision, setRevision] = useState(0)
   const [error, setError] = useState('')
   const [following, setFollowing] = useState(true)
@@ -105,13 +244,18 @@ export default function ActivityHistory({ id, connection, running, progress }: P
     const params = new URLSearchParams({ limit: '20' })
     if (before) params.set('before', before)
     for (const [key, value] of Object.entries(filters)) {
-      if (!value) continue
-      if (key === 'since' || key === 'until') {
-        const date = new Date(value)
-        if (!Number.isFinite(date.getTime())) continue
-        if (key === 'until') date.setSeconds(59, 999)
-        params.set(key, date.toISOString())
-      } else params.set(key, value)
+      if (Array.isArray(value)) {
+        for (const item of value) {
+          if (item) params.append(key, item)
+        }
+      } else if (value) {
+        if (key === 'since' || key === 'until') {
+          const date = new Date(value)
+          if (!Number.isFinite(date.getTime())) continue
+          if (key === 'until') date.setSeconds(59, 999)
+          params.set(key, date.toISOString())
+        } else params.set(key, value)
+      }
     }
     api.get<Page>('/assessments/' + id + '/activity?' + params).then(result => {
       if (!active) return
@@ -135,11 +279,60 @@ export default function ActivityHistory({ id, connection, running, progress }: P
     setRevision(n => n + 1)
   }
 
-  function change(key: keyof typeof filters, value: string) {
+  function changeDate(key: 'since' | 'until', value: string) {
     setFilters(old => ({ ...old, [key]: value }))
     setPage(null)
     latest()
   }
+
+  function toggleMulti(key: 'severity' | 'event_type' | 'phase' | 'tool', value: string) {
+    setFilters(old => {
+      const current = old[key]
+      const next = current.includes(value)
+        ? current.filter(item => item !== value)
+        : [...current, value]
+      return { ...old, [key]: next }
+    })
+    setPage(null)
+    latest()
+  }
+
+  function clearMulti(key: 'severity' | 'event_type' | 'phase' | 'tool') {
+    setFilters(old => ({ ...old, [key]: [] }))
+    setPage(null)
+    latest()
+  }
+
+  function clearAllFilters() {
+    if (!hasActiveFilters) return
+    setFilters(emptyFilters)
+    setPage(null)
+    latest()
+  }
+
+  const activeFilterCount =
+    filters.severity.length +
+    filters.event_type.length +
+    filters.phase.length +
+    filters.tool.length +
+    (filters.since ? 1 : 0) +
+    (filters.until ? 1 : 0)
+  const hasActiveFilters = activeFilterCount > 0
+
+  const phaseValues = [
+    ...new Set([
+      ...jobs.map(j => j.module).filter((v): v is string => Boolean(v)),
+      ...filters.phase,
+    ]),
+  ]
+  const toolValues = [
+    ...new Set([
+      ...jobs
+        .flatMap(j => [j.tool, ...(j.operations ?? []).map(op => op.tool)])
+        .filter((v): v is string => Boolean(v)),
+      ...filters.tool,
+    ]),
+  ]
 
   const rows = [...(page?.items ?? [])].reverse()
   const skipped = rows.filter(row => row.details?.status === 'skipped' || row.event_type.startsWith('phase_skipped_'))
@@ -164,32 +357,67 @@ export default function ActivityHistory({ id, connection, running, progress }: P
           {skipped.map(row => <p key={row.id}>{row.message}</p>)}
         </div>
       )}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         {(['since', 'until'] as const).map(key => (
-          <label key={key} className="text-xs text-gray-400">
-            {key === 'since' ? 'From (local)' : 'Through (local)'}
+          <label key={key} className="text-xs text-gray-400 flex items-center gap-1.5">
+            <span>{key === 'since' ? 'From (local)' : 'Through (local)'}</span>
             <input type="datetime-local" className="input w-auto text-sm" value={filters[key]}
-              onChange={e => change(key, e.target.value)} />
+              onChange={e => changeDate(key, e.target.value)} />
           </label>
         ))}
-        <select className="input w-auto text-sm" aria-label="Activity level" value={filters.severity}
-          onChange={e => change('severity', e.target.value)}>
-          <option value="">All levels</option>
-          {['debug', 'info', 'warning', 'error', 'critical'].map(item =>
-            <option key={item} value={item}>{item}</option>)}
-        </select>
-        {(['phase', 'tool'] as const).map(key => (
-          <select key={key} aria-label={'Activity ' + key} className="input w-auto text-sm"
-            value={filters[key]} onChange={e => change(key, e.target.value)}>
-            <option value="">{key === 'phase' ? 'All phases' : 'All tools'}</option>
-            {[...new Set(jobs.flatMap(j => key === 'phase' ? [j.module] : [j.tool, ...(j.operations ?? []).map(op => op.tool)]))].map(value =>
-              value && <option key={value} value={value}>{key === 'phase' ? tasks[value] ?? value : value}</option>)}
-          </select>
-        ))}
-        {filters.event_type && <button className="text-sm text-accent" onClick={() => change('event_type', '')}>
-          Clear filter ({filters.event_type})
-        </button>}
+        <MultiSelectFilter
+          label="Activity level"
+          placeholder="All levels"
+          pluralNoun="levels"
+          options={severityOptions}
+          selected={filters.severity}
+          onToggle={val => toggleMulti('severity', val)}
+          onClear={() => clearMulti('severity')}
+        />
+        <MultiSelectFilter
+          label="Activity phase"
+          placeholder="All phases"
+          pluralNoun="phases"
+          options={phaseValues.map(value => ({ value, label: tasks[value] ?? value }))}
+          selected={filters.phase}
+          onToggle={val => toggleMulti('phase', val)}
+          onClear={() => clearMulti('phase')}
+        />
+        <MultiSelectFilter
+          label="Activity tool"
+          placeholder="All tools"
+          pluralNoun="tools"
+          options={toolValues.map(value => ({ value, label: value }))}
+          selected={filters.tool}
+          onToggle={val => toggleMulti('tool', val)}
+          onClear={() => clearMulti('tool')}
+        />
+        <button
+          type="button"
+          className="btn-secondary text-sm"
+          disabled={!hasActiveFilters}
+          onClick={clearAllFilters}
+        >
+          {hasActiveFilters ? `Clear filters (${activeFilterCount})` : 'Clear filters'}
+        </button>
       </div>
+      {filters.event_type.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          <span className="text-gray-400">Event filters:</span>
+          {filters.event_type.map(evt => (
+            <button
+              key={evt}
+              type="button"
+              className="inline-flex items-center gap-1 rounded bg-surface-700 border border-surface-500 px-2 py-0.5 text-accent hover:bg-surface-600"
+              onClick={() => toggleMulti('event_type', evt)}
+              title={`Remove filter (${evt})`}
+            >
+              <span>{evt}</span>
+              <span aria-hidden="true">×</span>
+            </button>
+          ))}
+        </div>
+      )}
       {error && <p role="alert" className="text-red-300">{error}</p>}
       <div ref={panel} role="log" aria-label="Recorded activity" className="max-h-80 overflow-y-auto"
         onScroll={e => {
@@ -203,8 +431,14 @@ export default function ActivityHistory({ id, connection, running, progress }: P
               <div className="flex flex-wrap gap-2 text-xs text-gray-400">
                 <time>{apiDate(row.timestamp).toLocaleString()}</time>
                 <span>{row.severity}</span>
-                <button className="text-accent" title={`Filter by ${row.event_type}`}
-                  onClick={() => change('event_type', row.event_type)}>{activityTitle(row)}</button>
+                <button
+                  type="button"
+                  className={filters.event_type.includes(row.event_type) ? 'text-accent font-semibold underline' : 'text-accent'}
+                  title={filters.event_type.includes(row.event_type) ? `Remove filter ${row.event_type}` : `Filter by ${row.event_type}`}
+                  onClick={() => toggleMulti('event_type', row.event_type)}
+                >
+                  {activityTitle(row)}
+                </button>
                 {row.event_type !== 'tool_outcome' && <>
                 {row.tool && <span>{row.tool}</span>}
                 {row.details?.status && <span>at event: {row.details.status}</span>}
