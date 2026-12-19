@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 import pytest_asyncio
@@ -48,8 +48,8 @@ async def _make_assessment(db: AsyncSession, profile: str = "standard") -> str:
         status=AssessmentStatus.PENDING,
         scan_profile=ScanProfile(profile),
         authorization_confirmed=True,
-        created_at=datetime.now(timezone.utc),
-        updated_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
     )
     db.add(a)
     await db.flush()
@@ -62,9 +62,10 @@ class TestAutomatedEvidencePersistence:
     @pytest.mark.parametrize("source", ["automated", "manual_import"])
     async def test_persist_finding_creates_scanner_output_evidence(self, db: AsyncSession, source):
         """persist_finding must auto-create an Evidence record."""
+        from sqlalchemy import select
+
         from backend.core.finding_normalizer import NormalizedFinding, persist_finding
         from backend.database.models import Evidence, EvidenceType
-        from sqlalchemy import select
 
         aid = await _make_assessment(db)
         nf = NormalizedFinding(
@@ -91,15 +92,18 @@ class TestAutomatedEvidencePersistence:
         assert EvidenceType.SCANNER_OUTPUT in types
         assert evidence_rows[0].source == source
         assert finding.discovered_by == nf.discovered_by
-        assert finding.validation_status.value == "potential"
+        val_status = getattr(finding.validation_status, "value", finding.validation_status)
+        assert val_status == "potential"
+        assert evidence_rows[0].content is not None
         assert nf.evidence in evidence_rows[0].content
 
     @pytest.mark.asyncio
     async def test_evidence_associated_with_correct_assessment(self, db: AsyncSession):
         """Evidence must link to the correct assessment_id."""
+        from sqlalchemy import select
+
         from backend.core.finding_normalizer import NormalizedFinding, persist_finding
         from backend.database.models import Evidence
-        from sqlalchemy import select
 
         aid = await _make_assessment(db)
         nf = NormalizedFinding(
@@ -125,9 +129,10 @@ class TestAutomatedEvidencePersistence:
     @pytest.mark.asyncio
     async def test_evidence_secrets_redacted(self, db: AsyncSession):
         """Credentials and tokens in scanner output must be redacted."""
+        from sqlalchemy import select
+
         from backend.core.finding_normalizer import NormalizedFinding, persist_finding
         from backend.database.models import Evidence
-        from sqlalchemy import select
 
         aid = await _make_assessment(db)
         nf = NormalizedFinding(
@@ -156,9 +161,10 @@ class TestAutomatedEvidencePersistence:
     @pytest.mark.asyncio
     async def test_evidence_no_duplicates(self, db: AsyncSession):
         """Calling persist_finding twice with same data must not create duplicate evidence."""
+        from sqlalchemy import func, select
+
         from backend.core.finding_normalizer import NormalizedFinding, persist_finding
-        from backend.database.models import Evidence, EvidenceType
-        from sqlalchemy import select, func
+        from backend.database.models import Evidence
 
         aid = await _make_assessment(db)
         nf = NormalizedFinding(
@@ -190,9 +196,10 @@ class TestAutomatedEvidencePersistence:
     @pytest.mark.asyncio
     async def test_evidence_retrievable_by_assessment(self, db: AsyncSession):
         """Evidence must be queryable by assessment_id for the reporting engine."""
+        from sqlalchemy import select
+
         from backend.core.finding_normalizer import NormalizedFinding, persist_finding
         from backend.database.models import Evidence
-        from sqlalchemy import select
 
         aid = await _make_assessment(db)
         nf = NormalizedFinding(
@@ -217,9 +224,10 @@ class TestAutomatedEvidencePersistence:
     @pytest.mark.asyncio
     async def test_http_request_response_evidence_created(self, db: AsyncSession):
         """HTTP request/response fields on NormalizedFinding generate Evidence rows."""
+        from sqlalchemy import select
+
         from backend.core.finding_normalizer import NormalizedFinding, persist_finding
         from backend.database.models import Evidence, EvidenceType
-        from sqlalchemy import select
 
         aid = await _make_assessment(db)
         nf = NormalizedFinding(
@@ -321,6 +329,7 @@ class TestFindingConfidenceAndValidation:
         finding = await persist_finding(db, aid, nf)
         assert finding is not None
         assert finding.discovered_by == "nuclei"
+        assert finding.scanner_raw is not None
         assert finding.scanner_raw.get("detection_source") == "nuclei"
         assert finding.scanner_raw.get("detection_confidence") == "medium"
 
@@ -378,9 +387,10 @@ class TestSettingsRuntimeIntegration:
     @pytest.mark.asyncio
     async def test_db_setting_overrides_env_default(self, db: AsyncSession):
         """A DB row for request_rate_limit must override the env default."""
+        from sqlalchemy import select
+
         from backend.core.settings_service import get_effective_settings
         from backend.database.models import AppSettings
-        from sqlalchemy import select
 
         # Insert a custom value
         result = await db.execute(select(AppSettings).where(AppSettings.key == "request_rate_limit"))
@@ -397,10 +407,11 @@ class TestSettingsRuntimeIntegration:
     @pytest.mark.asyncio
     async def test_invalid_db_setting_falls_back_to_env(self, db: AsyncSession):
         """Non-numeric value for an int setting must fall back to env default."""
-        from backend.core.settings_service import get_effective_settings
-        from backend.config import settings as env_settings
-        from backend.database.models import AppSettings
         from sqlalchemy import select
+
+        from backend.config import settings as env_settings
+        from backend.core.settings_service import get_effective_settings
+        from backend.database.models import AppSettings
 
         result = await db.execute(select(AppSettings).where(AppSettings.key == "request_rate_limit"))
         existing = result.scalar_one_or_none()
@@ -440,9 +451,10 @@ class TestSettingsRuntimeIntegration:
     @pytest.mark.asyncio
     async def test_assessment_snapshot_isolated_from_subsequent_changes(self, db: AsyncSession):
         """Config snapshot must not be affected by later DB setting changes."""
+        from sqlalchemy import select
+
         from backend.core.settings_service import build_assessment_config_snapshot
         from backend.database.models import AppSettings
-        from sqlalchemy import select
 
         # Set initial rate limit
         result = await db.execute(select(AppSettings).where(AppSettings.key == "request_rate_limit"))
@@ -471,7 +483,7 @@ class TestReportDataConsistency:
     @pytest.mark.asyncio
     async def test_tools_used_derived_from_scan_jobs(self, db: AsyncSession):
         """tools_used must reflect actual ScanJob scanner_records, not hardcoded list."""
-        from backend.database.models import ScanJob, JobStatus
+        from backend.database.models import JobStatus, ScanJob
         from backend.reporting.report_data import _derive_tools_used
 
         aid = await _make_assessment(db)
@@ -490,7 +502,7 @@ class TestReportDataConsistency:
                      "target": "https://example.com"},
                 ]
             },
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
         )
         db.add(job)
         await db.flush()
@@ -511,9 +523,10 @@ class TestReportDataConsistency:
     @pytest.mark.asyncio
     async def test_finding_counts_match_persisted_findings(self, db: AsyncSession):
         """Finding counts in report data must match actual persisted finding rows."""
+        from sqlalchemy import func, select
+
         from backend.core.finding_normalizer import NormalizedFinding, persist_findings_batch
-        from backend.database.models import Finding, Severity
-        from sqlalchemy import select, func
+        from backend.database.models import Finding
 
         aid = await _make_assessment(db)
         findings = [
@@ -543,7 +556,7 @@ class TestReportDataConsistency:
     @pytest.mark.asyncio
     async def test_failed_scanners_appear_in_phase_summary(self, db: AsyncSession):
         """Partial assessment: failed scanner records must appear in phase summary."""
-        from backend.database.models import ScanJob, JobStatus
+        from backend.database.models import JobStatus, ScanJob
         from backend.reporting.report_data import _derive_tools_used
 
         aid = await _make_assessment(db)
@@ -559,7 +572,7 @@ class TestReportDataConsistency:
                      "result_count": 0, "target": "https://example.com"},
                 ]
             },
-            created_at=datetime.now(timezone.utc),
+            created_at=datetime.now(UTC),
         )
         db.add(job)
         await db.flush()
@@ -575,9 +588,10 @@ class TestReportDataConsistency:
     @pytest.mark.asyncio
     async def test_validation_statuses_in_findings(self, db: AsyncSession):
         """Validation status of each finding must be accurately tracked."""
-        from backend.core.finding_normalizer import NormalizedFinding, persist_finding
-        from backend.database.models import ValidationStatus, Finding
         from sqlalchemy import select
+
+        from backend.core.finding_normalizer import NormalizedFinding, persist_finding
+        from backend.database.models import Finding, ValidationStatus
 
         aid = await _make_assessment(db)
         nf = NormalizedFinding(

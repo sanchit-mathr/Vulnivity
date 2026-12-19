@@ -12,10 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import shutil
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import BinaryIO
 
 from backend.config import settings
 

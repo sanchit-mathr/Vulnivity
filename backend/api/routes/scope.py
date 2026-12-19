@@ -4,19 +4,19 @@ Every scan must pass scope validation before any tool executes.
 """
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.core.scope_manager import ScopeManager
+from backend.api.schemas.assessment_schemas import ScopeEntryCreate as ScopeEntryCreateRequest
 from backend.core.event_manager import EventManager
+from backend.core.scope_manager import ScopeManager
 from backend.core.target_validator import TargetValidator
 from backend.database.database import get_db
-from backend.database.models import ScopeEntry, AssessmentStatus
-from backend.api.schemas.assessment_schemas import ScopeEntryCreate as ScopeEntryCreateRequest
+from backend.database.models import AssessmentStatus, ScopeEntry
 from backend.database.repositories import AssessmentRepository
 
 logger = logging.getLogger("Vulnivity.api.scope")
@@ -45,7 +45,7 @@ def _review_change(assessment, removed_id=None, replacement=None):
     if not ScopeManager.from_assessment(entries).is_in_scope(assessment.target_url):
         raise HTTPException(422, "Scope must include the primary target")
     assessment.authorization_confirmed = False
-    assessment.updated_at = datetime.now(timezone.utc)
+    assessment.updated_at = datetime.now(UTC)
 
 
 class ScopeEntryResponse(BaseModel):

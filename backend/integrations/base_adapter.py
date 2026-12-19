@@ -19,7 +19,7 @@ import shutil
 import subprocess
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 logger = logging.getLogger("Vulnivity.integrations.base")
@@ -36,7 +36,7 @@ class ExecutionResult:
     error: str | None = None
     tool_name: str = ""
     tool_version: str | None = None
-    executed_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    executed_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 @dataclass
@@ -201,8 +201,8 @@ class BaseScannerAdapter(ABC):
         # Apply per-assessment scan rate limiting if assessment_id is provided
         assessment_id = config.get("assessment_id")
         if assessment_id:
-            from backend.core.rate_limiter import get_scan_limiter_registry
             from backend.config import settings as _settings
+            from backend.core.rate_limiter import get_scan_limiter_registry
             registry = get_scan_limiter_registry()
             rate_limiter = await registry.get(assessment_id, float(_settings.request_rate_limit))
             await rate_limiter.acquire()
@@ -230,7 +230,7 @@ class BaseScannerAdapter(ABC):
                     )
                 else:
                     stdout_bytes, stderr_bytes = await proc.communicate()
-            except asyncio.TimeoutError:
+            except TimeoutError:
                 proc.kill()
                 await proc.communicate()
                 duration = asyncio.get_event_loop().time() - start

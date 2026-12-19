@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import logging
 from dataclasses import dataclass
-from typing import Any
 
 from backend.modules.cve_intelligence.cisa_kev_client import is_known_exploited
 from backend.modules.cve_intelligence.nvd_client import search_cves

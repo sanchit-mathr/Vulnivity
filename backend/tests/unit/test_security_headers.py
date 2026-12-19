@@ -1,8 +1,6 @@
 """Unit tests for security header checks."""
 
-import pytest
 from backend.modules.vulnerability_assessment.security_headers import check_security_headers
-
 
 FULL_SECURE_HEADERS = {
     "Strict-Transport-Security": "max-age=31536000; includeSubDomains; preload",

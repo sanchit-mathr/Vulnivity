@@ -1,6 +1,6 @@
 """Application accounting only. No target requests or external processes."""
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -11,7 +11,12 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from backend.core.orchestrator import AssessmentOrchestrator, PhaseSkipped
 from backend.database.database import Base
 from backend.database.models import (
-    Assessment, AssessmentStatus, Environment, JobStatus, ScanJob, ScanProfile,
+    Assessment,
+    AssessmentStatus,
+    Environment,
+    JobStatus,
+    ScanJob,
+    ScanProfile,
 )
 from backend.reporting.report_data import build_report_data
 from backend.reporting.templates.executive_summary_section import build_executive_summary
@@ -42,7 +47,7 @@ async def test_reopened_job(tmp_path, monkeypatch, case, child, parent):
                           environment=Environment.STAGING, status=AssessmentStatus.RUNNING,
                           scan_profile=ScanProfile.PASSIVE, authorization_confirmed=True))
         db.add(ScanJob(id=jid, assessment_id=aid, module_name="orchestrator",
-                       status=JobStatus.RUNNING, started_at=datetime.now(timezone.utc)))
+                       status=JobStatus.RUNNING, started_at=datetime.now(UTC)))
         await db.commit()
 
     runner = AssessmentOrchestrator(aid, factory, jid)
@@ -55,7 +60,7 @@ async def test_reopened_job(tmp_path, monkeypatch, case, child, parent):
         elif case == "failed":
             raise RuntimeError("secret value")
         elif case == "timeout":
-            raise asyncio.TimeoutError
+            raise TimeoutError
         elif case == "skipped":
             raise PhaseSkipped("No coverage")
         elif case == "canceled":
@@ -68,7 +73,7 @@ async def test_reopened_job(tmp_path, monkeypatch, case, child, parent):
             monkeypatch.setattr(runner, key, phase)
 
     if case in {"unavailable", "exception", "empty"}:
-        from backend.integrations import zap_adapter, nuclei_adapter, testssl_adapter
+        from backend.integrations import nuclei_adapter, testssl_adapter, zap_adapter
 
         def result(*args):
             if case == "exception":
@@ -132,7 +137,7 @@ async def test_reopened_job(tmp_path, monkeypatch, case, child, parent):
             assert page["items"]
             assert all(row["tool"] == selected for row in page["items"])
             assert outcomes[0].id in {row["id"] for row in page["items"]}
-        for event, operation in zip(outcomes, detail["operations"]):
+        for event, operation in zip(outcomes, detail["operations"], strict=False):
             for key in ("status", "tool", "error_code", "exit_code", "result_count"):
                 assert event.details[key] == operation[key]
             assert "secret value" not in event.message
@@ -164,6 +169,7 @@ async def test_reopened_job(tmp_path, monkeypatch, case, child, parent):
 @pytest.mark.parametrize("rejected", [False, True])
 async def test_submission_visible_to_separate_session(tmp_path, monkeypatch, rejected):
     from fastapi import HTTPException
+
     from backend.api.routes import scans
     from backend.core.job_manager import JobManager
     from backend.database.models import ScopeEntry, ScopeType

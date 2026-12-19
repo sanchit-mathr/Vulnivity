@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from xml.sax.saxutils import escape
+
 from reportlab.lib import colors
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import cm
@@ -118,7 +119,7 @@ def build_appendices(data: ReportData) -> list:
             Paragraph("<b>Description</b>", _TABLE_H),
             Paragraph("<b>Evidence ID</b>", _TABLE_H),
         ]]
-        for code, title, ev in all_evidence:
+        for code, _title, ev in all_evidence:
             ev_rows.append([
                 Paragraph(code, _TABLE_C),
                 Paragraph(ev.get("type", "").replace("_", " ").title(), _TABLE_C),

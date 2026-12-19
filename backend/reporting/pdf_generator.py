@@ -23,21 +23,18 @@ from reportlab.platypus import (
     PageBreak,
     PageTemplate,
     Paragraph,
-    Spacer,
-    Table,
-    TableStyle,
 )
 from reportlab.platypus.tableofcontents import TableOfContents
 
 from backend.reporting.report_data import ReportData
-from backend.reporting.templates.cover_page import build_cover_page
-from backend.reporting.templates.executive_summary_section import build_executive_summary
-from backend.reporting.templates.scope_methodology import build_scope_methodology
-from backend.reporting.templates.risk_summary import build_risk_summary
-from backend.reporting.templates.owasp_coverage import build_owasp_coverage
-from backend.reporting.templates.detailed_findings import build_detailed_findings
-from backend.reporting.templates.remediation_roadmap import build_remediation_roadmap
 from backend.reporting.templates.appendices import build_appendices
+from backend.reporting.templates.cover_page import build_cover_page
+from backend.reporting.templates.detailed_findings import build_detailed_findings
+from backend.reporting.templates.executive_summary_section import build_executive_summary
+from backend.reporting.templates.owasp_coverage import build_owasp_coverage
+from backend.reporting.templates.remediation_roadmap import build_remediation_roadmap
+from backend.reporting.templates.risk_summary import build_risk_summary
+from backend.reporting.templates.scope_methodology import build_scope_methodology
 
 logger = logging.getLogger("Vulnivity.reporting.pdf_generator")
 
@@ -155,7 +152,7 @@ def _build_toc_section(toc: TableOfContents) -> list:
     return [toc_title, toc, PageBreak()]
 
 
-def _build_story(doc: "_VulnivityDocTemplate", data: ReportData) -> list:
+def _build_story(doc: _VulnivityDocTemplate, data: ReportData) -> list:
     """Assemble the flowable story list for the given report type."""
     story: list = []
 

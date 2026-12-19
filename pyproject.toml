@@ -19,8 +19,12 @@ filterwarnings = ["ignore::DeprecationWarning"]
 [tool.ruff]
 target-version = "py312"
 line-length = 100
+
+[tool.ruff.lint]
 select = ["E", "W", "F", "I", "UP", "B", "S"]
-ignore = ["S101", "S603", "S607"]
+# S101: assert in pytest; S603/S607: subprocess_exec with array args;
+# B008: FastAPI Depends/Query/File defaults; E501: existing long URL/SQL/test lines
+ignore = ["S101", "S603", "S607", "B008", "E501"]
 
 [tool.mypy]
 python_version = "3.12"

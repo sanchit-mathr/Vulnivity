@@ -11,7 +11,6 @@ import pytest
 
 from backend.core.scope_manager import ScopeManager, ScopeValidationError
 
-
 # A scope entry that allows example.com but nothing else.
 _EXAMPLE_SCOPE = [{"scope_type": "domain", "scope_value": "example.com", "is_allowed": True}]
 

@@ -3,12 +3,11 @@ Structured logging configuration for Vulnivity.
 Never logs passwords, tokens, or sensitive assessment data.
 """
 
-from contextvars import ContextVar
 import logging
 import logging.handlers
 import re
+from contextvars import ContextVar
 from pathlib import Path
-
 
 request_id: ContextVar[str] = ContextVar("request_id", default="-")
 

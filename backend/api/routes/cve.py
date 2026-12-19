@@ -20,13 +20,12 @@ from backend.database.database import get_db
 from backend.database.models import Technology
 from backend.database.repositories import AssessmentRepository
 from backend.modules.cve_intelligence.cisa_kev_client import (
-    get_exploited_cves_for_vendor,
+    _KEV_CACHE,
     is_known_exploited,
     update_kev_catalog,
-    _KEV_CACHE,
 )
-from backend.modules.cve_intelligence.nvd_client import search_cves
 from backend.modules.cve_intelligence.cve_assessment import assess_all_technologies
+from backend.modules.cve_intelligence.nvd_client import search_cves
 
 logger = logging.getLogger("Vulnivity.api.cve")
 router = APIRouter(tags=["CVE Intelligence"])

@@ -19,7 +19,7 @@ import hashlib
 import logging
 import re
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import func, select
@@ -187,8 +187,8 @@ async def persist_finding(
             "detection_confidence": detection_confidence,
             **_sanitize_dict(nf.scanner_raw),
         },
-        created_at=datetime.now(timezone.utc),
-        updated_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
+        updated_at=datetime.now(UTC),
     )
     db.add(finding)
     await db.flush()
@@ -214,7 +214,7 @@ async def _auto_create_evidence(
     Sanitizes content before persistence to remove credentials/tokens.
     Skips creation if evidence of the same type already exists for this finding.
     """
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
 
     async def _has_evidence(etype: EvidenceType) -> bool:
         result = await db.execute(
@@ -240,39 +240,41 @@ async def _auto_create_evidence(
                 created_at=now,
             )
             ev.source = nf.evidence_source
-            ev.file_hash = hashlib.sha256(ev.content.encode()).hexdigest()
+            ev.file_hash = hashlib.sha256(sanitized_summary.encode()).hexdigest()
             db.add(ev)
 
     # 2. HTTP request (if available)
     if nf.http_request:
         if not await _has_evidence(EvidenceType.HTTP_REQUEST):
+            sanitized_req = _sanitize_text(nf.http_request)
             ev = Evidence(
                 finding_id=finding.id,
                 assessment_id=assessment_id,
                 evidence_type=EvidenceType.HTTP_REQUEST,
                 description="HTTP request that triggered detection",
-                content=_sanitize_text(nf.http_request),
+                content=sanitized_req,
                 sanitized=True,
                 created_at=now,
             )
             ev.source = "automated"
-            ev.file_hash = hashlib.sha256(ev.content.encode()).hexdigest()
+            ev.file_hash = hashlib.sha256(sanitized_req.encode()).hexdigest()
             db.add(ev)
 
     # 3. HTTP response excerpt (if available)
     if nf.http_response:
         if not await _has_evidence(EvidenceType.HTTP_RESPONSE):
+            sanitized_resp = _sanitize_text(nf.http_response[:4096])
             ev = Evidence(
                 finding_id=finding.id,
                 assessment_id=assessment_id,
                 evidence_type=EvidenceType.HTTP_RESPONSE,
                 description="HTTP response excerpt",
-                content=_sanitize_text(nf.http_response[:4096]),
+                content=sanitized_resp,
                 sanitized=True,
                 created_at=now,
             )
             ev.source = "automated"
-            ev.file_hash = hashlib.sha256(ev.content.encode()).hexdigest()
+            ev.file_hash = hashlib.sha256(sanitized_resp.encode()).hexdigest()
             db.add(ev)
 
     # 4. Response headers (if available)
@@ -290,7 +292,7 @@ async def _auto_create_evidence(
                 created_at=now,
             )
             ev.source = "automated"
-            ev.file_hash = hashlib.sha256(ev.content.encode()).hexdigest()
+            ev.file_hash = hashlib.sha256(header_text.encode()).hexdigest()
             db.add(ev)
 
     await db.flush()

@@ -102,8 +102,11 @@ class NmapAdapter(BaseScannerAdapter):
         """Parse Nmap XML output."""
         if not raw.stdout.strip():
             return []
+        if "<!DOCTYPE" in raw.stdout or "<!ENTITY" in raw.stdout:
+            logger.warning("[nmap] Rejected XML output containing DOCTYPE/ENTITY declaration")
+            return []
         try:
-            root = ET.fromstring(raw.stdout)
+            root = ET.fromstring(raw.stdout)  # noqa: S314 - DOCTYPE/ENTITY rejected above
         except ET.ParseError as exc:
             logger.warning("[nmap] XML parse error: %s", exc)
             return []

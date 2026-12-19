@@ -1,4 +1,6 @@
-# How Vulnivity stores and presents an assessment
+# How Vulnivity stores and presents an assessment (AS-IS Architecture)
+
+> **Scope:** This document describes the **current AS-IS runtime architecture**. For the long-term target design, see [TO-BE architecture](TO_BE_ARCHITECTURE.md) and [Transition architecture](TRANSITION_ARCHITECTURE.md).
 
 The browser reads several views of the same assessment. The job table describes execution, the activity log records events, and each PDF captures a particular version. They can legitimately show different information.
 
@@ -95,3 +97,23 @@ Startup applies database initialization before
 application cancels running jobs and disposes the database engine. Request and
 validation failures can carry a request ID, while process-level startup
 failures appear in the launcher output and application log.
+
+## Sequential orchestration & current AS-IS boundaries
+
+```mermaid
+flowchart LR
+    P1["1. Scope Validation"] --> P2["2. Reconnaissance"]
+    P2 --> P3["3. Tech Detection"]
+    P3 --> P4["4. Endpoint Mapping"]
+    P4 --> P5["5. Config Checks"]
+    P5 --> P6["6. Vulnerability Assessment"]
+    P6 --> P7["7. Normalization"]
+    P7 --> P8["8. Validation & Coverage"]
+```
+
+**Known AS-IS architectural limitations (addressed across Transition Phases `T2`–`T6`):**
+- **Single-target orchestration:** Phases 3–6 currently target the primary `assessment.target_url` rather than iterating prioritized in-scope discovered assets.
+- **Unlinked entity foreign keys:** `Endpoint.asset_id`, `Technology.asset_id`, and `Finding.affected_asset` are not yet populated across orchestrator phases, and raw signals are not separated from consolidated findings (`Observation` model planned for Phase `T4`).
+- **Unused enum states:** `AssessmentStatus.PAUSED` and `AssessmentStatus.ARCHIVED` exist in [models.py](../backend/database/models.py) without orchestrator/API transitions.
+- **Manual workspace & auth profiles:** Request/response replay, Burp Suite interoperability, and per-engagement authenticated session profiles are planned for Phases `T5`–`T6`.
+- **Live external scanner coverage:** External binaries (`subfinder`, `httpx`, `katana`, `nmap`, `nuclei`, `zap`, `testssl.sh`) are integrated behind adapters; live execution against external targets requires explicit authorization and verification outside unit/mocked runs.

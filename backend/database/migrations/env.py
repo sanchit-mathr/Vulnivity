@@ -1,9 +1,8 @@
 import os
 from logging.config import fileConfig
 
-from sqlalchemy import engine_from_config, pool
-
 from alembic import context
+from sqlalchemy import engine_from_config, pool
 
 # Alembic Config object — provides access to values in alembic.ini.
 config = context.config
@@ -13,8 +12,8 @@ if config.config_file_name is not None and not config.attributes.get("preserve_l
     fileConfig(config.config_file_name)
 
 # Import the SQLAlchemy Base and register all models so autogenerate can see them.
-from backend.database.database import Base  # noqa: E402
 import backend.database.models  # noqa: F401, E402 — registers all models with Base
+from backend.database.database import Base  # noqa: E402
 
 target_metadata = Base.metadata
 

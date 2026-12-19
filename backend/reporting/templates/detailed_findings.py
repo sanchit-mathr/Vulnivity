@@ -7,14 +7,12 @@ from io import BytesIO
 from xml.sax.saxutils import escape
 
 from PIL import Image as Raster
-from backend.core.evidence_manager import get_evidence_content
-
 from reportlab.lib import colors
 from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import cm
 from reportlab.platypus import (
-    Image,
     HRFlowable,
+    Image,
     KeepTogether,
     Paragraph,
     Spacer,
@@ -22,6 +20,7 @@ from reportlab.platypus import (
     TableStyle,
 )
 
+from backend.core.evidence_manager import get_evidence_content
 from backend.reporting.report_data import ReportData, ReportFinding
 
 ACCENT = colors.HexColor("#E94560")

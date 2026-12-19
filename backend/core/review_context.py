@@ -1,6 +1,6 @@
 """Read-only review suggestions. Never treat suggestions as analyst validation."""
 import re
-from typing import NamedTuple
+from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
 
@@ -95,7 +95,7 @@ def review_context(finding) -> dict:
                 guide = RULES[key]
                 break
 
-    defaults = {}
+    defaults: dict[str, Any] = {}
     try:
         host = urlsplit(finding.affected_endpoint or "").hostname
     except ValueError:

@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom'
 import { GitCompare, AlertTriangle, CheckCircle, TrendingUp, Minus } from 'lucide-react'
 import { api } from '../services/api'
 import { assessmentService } from '../services/assessmentService'
-import type { Assessment } from '../types'
+import type { Assessment, Severity } from '../types'
 import SeverityBadge from '../components/common/SeverityBadge'
 import LoadingSpinner from '../components/common/LoadingSpinner'
 
@@ -31,7 +31,7 @@ function FindingRow({ f }: { f: FindingSummary }) {
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2">
           <span className="font-mono text-xs text-gray-500">{f.finding_code}</span>
-          <SeverityBadge severity={f.severity as any} />
+          <SeverityBadge severity={f.severity as Severity} />
         </div>
         <Link to={`/findings/${f.id}`} className="text-sm text-gray-200 hover:text-accent truncate block mt-0.5">
           {f.title}
@@ -89,8 +89,11 @@ export default function AssessmentComparison() {
     try {
       const data = await api.get<ComparisonResult>(`/assessments/compare?a=${assessmentA}&b=${assessmentB}`)
       setResult(data)
-    } catch (err: any) {
-      setError(err?.detail ?? 'Comparison failed')
+    } catch (err: unknown) {
+      const msg = (err && typeof err === 'object' && 'detail' in err && typeof err.detail === 'string')
+        ? err.detail
+        : 'Comparison failed'
+      setError(msg)
     } finally {
       setLoading(false)
     }

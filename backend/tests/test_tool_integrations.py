@@ -8,7 +8,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-
 # ---------------------------------------------------------------------------
 # ZAP adapter tests
 # ---------------------------------------------------------------------------
@@ -91,8 +90,8 @@ class TestNucleiAdapterAvailability:
 
     def test_parse_jsonl_output(self):
         """Nuclei parse_output correctly parses JSONL records."""
-        from backend.integrations.nuclei_adapter import NucleiAdapter
         from backend.integrations.base_adapter import ExecutionResult
+        from backend.integrations.nuclei_adapter import NucleiAdapter
         jsonl = json.dumps({
             "template-id": "cve-2021-44228",
             "info": {

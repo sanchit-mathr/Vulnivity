@@ -3,8 +3,8 @@ Vulnivity application configuration.
 All settings are loaded from environment variables or a .env file.
 """
 
-from pathlib import Path
 import secrets
+from pathlib import Path
 from typing import Literal
 
 from pydantic import field_validator

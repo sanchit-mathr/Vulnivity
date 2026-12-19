@@ -73,7 +73,7 @@ async def resolve_hostnames(
     for host in unique:
         try:
             res = await asyncio.wait_for(asyncio.to_thread(_resolve_sync, host), timeout=timeout_per_host)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             res = DNSRecordResult(hostname=host, resolved=False, error="DNS resolution timed out")
         results.append(res)
     return results

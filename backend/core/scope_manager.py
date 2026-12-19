@@ -5,8 +5,8 @@ Every scanner adapter MUST call this before executing any network request.
 
 import ipaddress
 import logging
-from urllib.parse import urlsplit, unquote
 import posixpath
+from urllib.parse import unquote, urlsplit
 
 logger = logging.getLogger("Vulnivity.core.scope_manager")
 

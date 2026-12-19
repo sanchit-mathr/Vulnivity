@@ -77,13 +77,14 @@ class KatanaAdapter(BaseScannerAdapter):
         exe = self._resolve_executable() or "katana"
         depth = min(int(config.get("depth", 3)), 5)   # hard cap at 5
         rate = min(max(int(config.get("rate_limit", 10)), 1), 50)
+        concurrency = min(max(int(config.get("concurrency", rate)), 1), 50)
         timeout = int(config.get("request_timeout", 10))
         crawl_duration_raw = config.get("crawl_duration")
         args = [
             exe,
             "-u", target,
             "-d", str(depth),
-            "-c", str(rate),            # concurrency
+            "-c", str(concurrency),     # concurrency
             "-rl", str(rate),           # rate limit (req/s)
             "-timeout", str(timeout),
             "-jsonl",                   # Katana v1.x JSONL output flag

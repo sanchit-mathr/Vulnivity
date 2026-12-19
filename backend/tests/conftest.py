@@ -77,8 +77,10 @@ async def client(db_session: AsyncSession):
 
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[require_auth] = override_require_auth
+    from typing import Any, cast
+
     async with AsyncClient(
-        transport=ASGITransport(app=app), base_url="http://test"
+        transport=ASGITransport(app=cast(Any, app)), base_url="http://test"
     ) as ac:
         yield ac
     app.dependency_overrides.clear()

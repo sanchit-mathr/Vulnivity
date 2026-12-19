@@ -19,11 +19,12 @@ from __future__ import annotations
 
 import logging
 import os
-from pathlib import Path
 import re
 import subprocess
 import time
-from typing import Any, Callable
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 import requests
 
@@ -129,6 +130,7 @@ class ZapAdapter(BaseScannerAdapter):
         import hashlib
         import json
         from urllib.parse import urlsplit
+
         from backend.core.finding_normalizer import NormalizedFinding, _sanitize_text
 
         def clean(value, limit=8192):
@@ -296,8 +298,8 @@ class ZapAdapter(BaseScannerAdapter):
             )
             if resp.status_code == 200:
                 version = resp.json().get("version", "unknown")
-        except Exception:
-            pass  # Daemon not running is acceptable
+        except Exception as exc:
+            logger.debug("[zap] Version probe skipped (daemon may not be running): %s", exc)
 
         result = ToolAvailability(
             available=True,
@@ -421,8 +423,8 @@ class ZapAdapter(BaseScannerAdapter):
                     params={"apikey": self._api_key},
                     timeout=5,
                 )
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("[zap] Graceful shutdown request skipped: %s", exc)
         proc = self._zap_process
         if proc is not None and proc.poll() is None:
             try:
@@ -439,8 +441,8 @@ class ZapAdapter(BaseScannerAdapter):
             except Exception:
                 try:
                     proc.kill()
-                except Exception:
-                    pass
+                except Exception as exc:
+                    logger.debug("[zap] Process kill skipped: %s", exc)
         self._zap_process = None
         self._started_by_us = False
 
@@ -507,6 +509,17 @@ class ZapAdapter(BaseScannerAdapter):
         Spider the target (traditional spider), wait for completion,
         wait for passive scan queue to drain, return normalized alert dicts.
         """
+        try:
+            from backend.core.tool_config_loader import get_tool_config
+            zap_cfg = get_tool_config("zap")
+        except Exception:
+            zap_cfg = {}
+        if spider_timeout is None:
+            raw_spider = zap_cfg.get("spider_timeout_seconds")
+            spider_timeout = int(raw_spider) if raw_spider and int(raw_spider) > 0 else None
+        if passive_timeout is None:
+            raw_passive = zap_cfg.get("passive_scan_timeout_seconds")
+            passive_timeout = int(raw_passive) if raw_passive and int(raw_passive) > 0 else None
         # Start spider
         resp = requests.get(
             f"{self._base_url}/JSON/spider/action/scan/",
@@ -539,6 +552,13 @@ class ZapAdapter(BaseScannerAdapter):
         Run ZAP active scan. Only call this when explicitly requested.
         Returns normalized alert dicts.
         """
+        if timeout is None:
+            try:
+                from backend.core.tool_config_loader import get_tool_config
+                raw_active = get_tool_config("zap").get("active_scan_timeout_seconds")
+                timeout = int(raw_active) if raw_active and int(raw_active) > 0 else None
+            except Exception:
+                timeout = None
         resp = requests.get(
             f"{self._base_url}/JSON/ascan/action/scan/",
             params={
@@ -631,8 +651,8 @@ class ZapAdapter(BaseScannerAdapter):
                             params=params,
                             timeout=5,
                         )
-                    except Exception:
-                        pass
+                    except Exception as exc:
+                        logger.debug("[zap] Cancel stop endpoint failed: %s", exc)
                 logger.info("[zap] %s cancelled", label)
                 return
             resp = requests.get(

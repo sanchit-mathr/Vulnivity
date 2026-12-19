@@ -1,7 +1,9 @@
 """Unit tests for the background job manager."""
 
 import asyncio
+
 import pytest
+
 from backend.core.job_manager import JobManager
 
 

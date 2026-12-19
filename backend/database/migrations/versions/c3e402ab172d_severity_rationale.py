@@ -1,6 +1,6 @@
 """Allow reviewers to explain severity without changing historical records."""
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision = "c3e402ab172d"
 down_revision = "af211903de51"

@@ -1,6 +1,7 @@
 """Unit tests for the scope manager."""
 
 import pytest
+
 from backend.core.scope_manager import ScopeManager, ScopeValidationError
 
 

@@ -5,24 +5,23 @@ Local application lifecycle and request diagnostics.
 
 import logging
 import time
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from uuid import uuid4
 
-from fastapi.exceptions import RequestValidationError
-from starlette.exceptions import HTTPException
-from sqlalchemy.exc import SQLAlchemyError
-from contextlib import asynccontextmanager
-from typing import AsyncGenerator
-
 from fastapi import FastAPI
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.exceptions import HTTPException
 
 from backend.config import settings
-from backend.core.logging_config import configure_logging, request_id
 from backend.core.event_manager import public_message
 from backend.core.job_manager import get_job_manager
+from backend.core.logging_config import configure_logging, request_id
 from backend.core.rate_limiter import RateLimitMiddleware
-from backend.database.database import init_db, AsyncSessionLocal, engine
+from backend.database.database import AsyncSessionLocal, engine, init_db
 
 logger = logging.getLogger("Vulnivity.main")
 
@@ -95,22 +94,24 @@ def create_app() -> FastAPI:
     app.add_middleware(RateLimitMiddleware, requests_per_window=300, window_seconds=60)
 
     # Register routes
-    from backend.api.routes.health import router as health_router
-    from backend.api.routes.tools import router as tools_router
+    from fastapi import Depends as _Depends
+
     from backend.api.routes.assessments import router as assessments_router
+    from backend.api.routes.auth import router as auth_router
+    from backend.api.routes.comparison import router as comparison_router
+    from backend.api.routes.cve import router as cve_router
+    from backend.api.routes.evidence import router as evidence_router
     from backend.api.routes.findings import router as findings_router
+    from backend.api.routes.health import router as health_router
+    from backend.api.routes.progress import router as progress_router
+    from backend.api.routes.progress import stream_router
+    from backend.api.routes.reconnaissance import router as recon_router
+    from backend.api.routes.reports import router as reports_router
     from backend.api.routes.scans import router as scans_router
     from backend.api.routes.scope import router as scope_router
     from backend.api.routes.settings import router as settings_router
-    from backend.api.routes.progress import router as progress_router, stream_router
-    from backend.api.routes.reconnaissance import router as recon_router
-    from backend.api.routes.evidence import router as evidence_router
-    from backend.api.routes.cve import router as cve_router
-    from backend.api.routes.reports import router as reports_router
-    from backend.api.routes.auth import router as auth_router
-    from backend.api.routes.comparison import router as comparison_router
+    from backend.api.routes.tools import router as tools_router
     from backend.core.auth import require_auth
-    from fastapi import Depends as _Depends
 
     _auth_dep = [_Depends(require_auth)]
 

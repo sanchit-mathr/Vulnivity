@@ -10,17 +10,18 @@ Never invents data — missing fields are explicitly marked as
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
-from backend.api.schemas.finding_schemas import FindingResponse
-from backend.core.finding_normalizer import _sanitize_text
-from backend.core.event_manager import job_error_code, mapping_summary, public_message
-from backend.api.display import display_location
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from backend.api.display import display_location
+from backend.api.schemas.finding_schemas import FindingResponse
+from backend.core.event_manager import job_error_code, mapping_summary, public_message
+from backend.core.finding_normalizer import _sanitize_text
 from backend.database.models import (
     Assessment,
     Asset,
@@ -41,7 +42,7 @@ PLACEHOLDER = "Requires reviewer input"
 # Tool derivation helpers (DEC-012)
 # ---------------------------------------------------------------------------
 
-def _derive_tools_used(scan_jobs: list) -> list[dict]:
+def _derive_tools_used(scan_jobs: Sequence[Any]) -> list[dict]:
     """
     Derive the tools_used list from actual ScanJob records (DEC-012).
     Uses scanner_records stored in configuration_snapshot where available;
@@ -334,13 +335,13 @@ async def build_report_data(
          "description": e.description}
         for e in assessment.scope_entries
     ]
-    scope_snapshot = assessment.scope_snapshot or scope_entries
+    scope_snapshot = assessment.scope_snapshot if isinstance(assessment.scope_snapshot, list) else scope_entries
 
     return ReportData(
         report_type=report_type,
         report_id=report_id,
         report_version=report_version,
-        generated_at=datetime.now(timezone.utc),
+        generated_at=datetime.now(UTC),
         organization=organization_override or assessment.organization,
         prepared_by=prepared_by,
         assessment={"id": assessment.id, "name": assessment.name},

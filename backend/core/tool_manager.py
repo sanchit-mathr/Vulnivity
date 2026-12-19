@@ -8,14 +8,15 @@ ZAP inventory is read-only and separate from runtime execution.
 import asyncio
 import logging
 import shutil
-from dataclasses import dataclass, field
+from dataclasses import dataclass
+from typing import Any
 
 from backend.config import settings
-from backend.integrations.subfinder_adapter import SubfinderAdapter
 from backend.integrations.httpx_adapter import HttpxAdapter
-from backend.integrations.nmap_adapter import NmapAdapter
 from backend.integrations.katana_adapter import KatanaAdapter
+from backend.integrations.nmap_adapter import NmapAdapter
 from backend.integrations.nuclei_adapter import NucleiAdapter
+from backend.integrations.subfinder_adapter import SubfinderAdapter
 from backend.integrations.testssl_adapter import TestSSLAdapter
 from backend.integrations.zap_adapter import ZapAdapter
 
@@ -95,7 +96,7 @@ _TOOL_REGISTRY: list[dict] = [
 ]
 
 # Adapter instances for all 7 integrated tools
-_ADAPTER_MAP: dict[str, object] = {
+_ADAPTER_MAP: dict[str, Any] = {
     "subfinder": SubfinderAdapter(),
     "httpx": HttpxAdapter(),
     "nmap": NmapAdapter(),

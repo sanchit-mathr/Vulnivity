@@ -54,7 +54,7 @@ def test_socket_missing_assessment_closes_without_data(monkeypatch):
 
 def test_placeholder_keys_are_not_shared():
     from backend.config import Settings
-    one = Settings(_env_file=None, secret_key="")
-    two = Settings(_env_file=None, secret_key="change-this-to-a-long-random-secret-key")
+    one = Settings(_env_file=None, secret_key="")  # noqa: S106
+    two = Settings(_env_file=None, secret_key="change-this-to-a-long-random-secret-key")  # noqa: S106
     assert len(one.secret_key) >= 48 and len(two.secret_key) >= 48
     assert one.secret_key != two.secret_key

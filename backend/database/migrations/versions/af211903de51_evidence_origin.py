@@ -1,6 +1,6 @@
 """Preserve unknown provenance for existing evidence."""
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision = "af211903de51"
 down_revision = "b84031ce4201"

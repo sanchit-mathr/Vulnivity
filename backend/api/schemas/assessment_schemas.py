@@ -1,26 +1,26 @@
 """Pydantic schemas for assessment API request and response models."""
 
+import re
 from datetime import datetime
 from ipaddress import ip_address, ip_network
-import re
-from urllib.parse import urlsplit, urlunsplit
 from typing import Annotated
+from urllib.parse import urlsplit, urlunsplit
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from backend.database.models import AssessmentStatus, Environment, ScanProfile, ScopeType
+from backend.database.models import Environment, ScanProfile, ScopeType
 
 
 def normalize_host(value: str) -> str:
     host = value.removesuffix(".").encode("idna").decode().lower()
     try:
         return str(ip_address(host))
-    except ValueError:
+    except ValueError as exc:
         if len(host) > 253 or re.fullmatch(r"[0-9.]+", host) or not all(
             re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
             for label in host.split(".")
         ):
-            raise ValueError("Invalid hostname")
+            raise ValueError("Invalid hostname") from exc
         return host
 
 

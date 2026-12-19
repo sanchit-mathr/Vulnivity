@@ -10,9 +10,9 @@ DELETE /evidence/{id}               — delete evidence item
 
 import hashlib
 import logging
+from datetime import UTC, datetime
 from pathlib import PureWindowsPath
 from urllib.parse import quote
-from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 from fastapi.responses import Response
@@ -21,7 +21,6 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.event_manager import EventManager
-from backend.core.finding_normalizer import _sanitize_text
 from backend.core.evidence_manager import (
     _MAX_FILE_SIZE,
     delete_evidence_file,
@@ -29,6 +28,7 @@ from backend.core.evidence_manager import (
     save_evidence_file,
     save_text_evidence,
 )
+from backend.core.finding_normalizer import _sanitize_text
 from backend.database.database import get_db
 from backend.database.models import Assessment, Evidence, EvidenceType, Finding
 
@@ -120,7 +120,7 @@ async def add_evidence(
                 evidence_type=evidence_type,
             )
         except ValueError as exc:
-            raise HTTPException(status_code=400, detail=str(exc))
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
         file_path = meta["file_path"]
         file_hash = meta["file_hash"]
         stored_content = None  # Don't duplicate file content in DB
@@ -153,7 +153,7 @@ async def add_evidence(
         description=description or None,
         content=stored_content,
         sanitized=file is None,
-        created_at=datetime.now(timezone.utc),
+        created_at=datetime.now(UTC),
     )
     db.add(evidence)
     await db.flush()

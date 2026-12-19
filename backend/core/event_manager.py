@@ -3,9 +3,10 @@ Event manager — persists structured activity log entries during assessment exe
 """
 
 import logging
-from uuid import uuid4
 import re
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from typing import Any
+from uuid import uuid4
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import object_session
@@ -34,12 +35,16 @@ def job_error_code(job: ScanJob) -> str | None:
     return "JOB-UNCLASSIFIED" if job.error_message else None
 
 
+def _is_strict_int(value: object) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
 def mapping_summary(snapshot: dict | None) -> str | None:
     """Keep aggregate counts separate from claims about individual sources."""
     snapshot = snapshot or {}
     found = snapshot.get("endpoints_discovered")
     saved = snapshot.get("endpoints_persisted")
-    if not all(type(n) is int and n >= 0 for n in (found, saved)):
+    if not all(_is_strict_int(n) and isinstance(n, int) and n >= 0 for n in (found, saved)):
         return None
     result = f"Endpoint mapping returned {found} endpoints and saved {saved}."
     if not snapshot.get("scanner_records"):
@@ -50,7 +55,7 @@ def mapping_summary(snapshot: dict | None) -> str | None:
 
 
 def known_count(value: object) -> int | None:
-    return value if type(value) is int and value >= 0 else None
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
 def public_operations(job: ScanJob) -> list[dict]:
@@ -71,7 +76,7 @@ def public_operations(job: ScanJob) -> list[dict]:
             "status": public_message(str(record.get("state") or "unknown")),
             "error_code": code if isinstance(code, str) and re.fullmatch(r"[A-Z0-9-]{3,50}", code) else None,
             "reason": public_message(str(record["reason"])) if record.get("reason") else None,
-            "exit_code": record.get("exit_code") if type(record.get("exit_code")) is int else None,
+            "exit_code": record.get("exit_code") if _is_strict_int(record.get("exit_code")) else None,
         })
     return rows
 
@@ -80,11 +85,11 @@ def record_operation(job, name, state, *, started=None, reason=None, count=None,
                exit_code=None, error_code=None, parsed_count=None,
                accepted_count=None, saved_count=None):
     """Record only the adapter boundary. A returned list is not an exit status."""
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     snapshot = job.configuration_snapshot or {}
     if not isinstance(error_code, str) or not re.fullmatch(r"[A-Z][A-Z0-9-]{2,49}", error_code):
         error_code = None
-    if type(exit_code) is int and exit_code != 0 and state in {"returned", "completed"}:
+    if _is_strict_int(exit_code) and exit_code != 0 and state in {"returned", "completed"}:
         state = "failed"
         error_code = error_code or "OP-NONZERO-EXIT"
         reason = reason or "Process returned a nonzero exit code."
@@ -100,7 +105,7 @@ def record_operation(job, name, state, *, started=None, reason=None, count=None,
         "completed_at": now.isoformat(),
         "duration_seconds": (now - started).total_seconds() if started else None,
         "reason": public_message(reason) if reason else None,
-        "exit_code": exit_code if type(exit_code) is int else None,
+        "exit_code": exit_code if _is_strict_int(exit_code) else None,
         "result_count": known_count(count),
     }
     audit_operation(job, record, now)
@@ -159,12 +164,12 @@ class EventManager:
             raise ValueError("Invalid event type")
         severity = EventSeverity(severity)
         message = public_message(message)
-        details = {}
+        details: dict[str, Any] = {}
         if finding_id:
             details["finding_id"] = finding_id
         module = None
         if result_count is not None:
-            if type(result_count) is not int or result_count < 0:
+            if not _is_strict_int(result_count) or result_count < 0:
                 raise ValueError("Expected a nonnegative count")
             details["result_count"] = result_count
         if self._job_id:
@@ -185,7 +190,7 @@ class EventManager:
             event_type=event_type,
             message=message,
             severity=severity,
-            timestamp=datetime.now(timezone.utc),
+            timestamp=datetime.now(UTC),
         )
         self._db.add(entry)
         # Flush so callers can observe progress without waiting for a commit

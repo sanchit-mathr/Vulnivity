@@ -1,6 +1,7 @@
 """OWASP Top 10 coverage section builder."""
 
 from __future__ import annotations
+
 from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
@@ -106,7 +107,6 @@ def build_owasp_coverage(data: ReportData) -> list:
             Paragraph(str(finding_count) if finding_count > 0 else "—", _TABLE_C),
         ])
 
-    page_w = 17 * cm
     cov_table = Table(
         rows,
         colWidths=[2.5 * cm, 7 * cm, 5 * cm, 2.5 * cm],

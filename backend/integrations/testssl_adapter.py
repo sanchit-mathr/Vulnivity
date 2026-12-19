@@ -47,20 +47,20 @@ def _find_wsl_testssl() -> str | None:
         )
         path = result.stdout.strip()
         if path:
-            return f"wsl testssl.sh"  # will be split later
-    except Exception:
-        pass
+            return "wsl testssl.sh"  # will be split later
+    except Exception as exc:
+        logger.debug("WSL testssl lookup failed: %s", exc)
     # Check common WSL paths
     for candidate in ["/usr/bin/testssl.sh", "/usr/local/bin/testssl.sh", "~/testssl.sh/testssl.sh"]:
         try:
-            result = subprocess.run(
+            probe_res = subprocess.run(
                 ["wsl", "test", "-f", candidate],
                 capture_output=True, timeout=5,
             )
-            if result.returncode == 0:
+            if probe_res.returncode == 0:
                 return f"wsl:{candidate}"
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.debug("WSL path probe failed for %s: %s", candidate, exc)
     return None
 
 
@@ -149,7 +149,7 @@ class TestSSLAdapter(BaseScannerAdapter):
             combined = probe.stdout + probe.stderr
             if "testssl" in combined.lower() or probe.returncode in (0, 1, 2):
                 version = next(
-                    (l.strip() for l in combined.splitlines() if "version" in l.lower() or "testssl" in l.lower()),
+                    (line.strip() for line in combined.splitlines() if "version" in line.lower() or "testssl" in line.lower()),
                     "unknown",
                 )
                 result = ToolAvailability(
@@ -236,7 +236,7 @@ class TestSSLAdapter(BaseScannerAdapter):
     def parse_output(self, raw: ExecutionResult) -> list[dict[str, Any]]:
         """Parse JSON output written by testssl.sh --jsonfile."""
         # Raw stdout may contain the JSON directly when --json is used instead
-        results = []
+        results: list[dict[str, Any]] = []
         if raw.stdout.strip():
             try:
                 data = json.loads(raw.stdout.strip())

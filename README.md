@@ -36,8 +36,9 @@ For a first look, try the [local demonstration](docs/LOCAL_DEMO.md) using dispos
 | Review a record and prepare a report | [User guide](docs/USER_GUIDE.md) · [Report checks](docs/REPORTS.md) |
 | Present existing work | [Read-only walkthrough](docs/DEMO_WALKTHROUGH.md) · [Technical demo](docs/TECHNICAL_DEMO_SCRIPT.md) |
 | Understand local data and access | [Security model](docs/SECURITY_MODEL.md) |
-| Follow a request through the code | [Architecture](docs/ARCHITECTURE.md) · [API reference](docs/API.md) |
-| Make and verify changes | [Developer guide](docs/DEVELOPER_GUIDE.md) · [Implementation history](docs/IMPLEMENTATION_PLAN.md) |
+| Follow a request through the code | [AS-IS architecture](docs/ARCHITECTURE.md) · [TO-BE architecture](docs/TO_BE_ARCHITECTURE.md) · [API reference](docs/API.md) |
+| Product direction & evolution | [Product vision](docs/VULNIVITY_VISION.md) · [Transition roadmap](docs/TRANSITION_ARCHITECTURE.md) |
+| Make and verify changes | [Developer guide](docs/DEVELOPER_GUIDE.md) · [Implementation plan](docs/IMPLEMENTATION_PLAN.md) |
 
 Use only systems explicitly authorized for assessment. Keep the application on loopback and keep evidence, logs, credentials and reports out of source control. See [LICENSE](LICENSE) for distribution terms.
 

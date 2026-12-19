@@ -15,8 +15,8 @@ A job abstraction is used so a separate worker process can be introduced later.
 
 import asyncio
 import logging
-from datetime import datetime, timezone
-from typing import Callable, Coroutine, Any
+from collections.abc import Coroutine
+from typing import Any
 
 from backend.config import settings
 
@@ -30,6 +30,7 @@ class JobManager:
     """
 
     def __init__(self, max_concurrent: int | None = None) -> None:
+        self._explicit_max_concurrent = max_concurrent is not None
         self._max_concurrent = max_concurrent or settings.max_concurrent_jobs
         # job_id → asyncio.Task
         self._running: dict[str, asyncio.Task] = {}
@@ -51,17 +52,19 @@ class JobManager:
         self,
         job_id: str,
         coro: Coroutine[Any, Any, None],
+        max_concurrent: int | None = None,
     ) -> bool:
         """
         Submit a coroutine to run as a background job.
         Returns False if the concurrency limit is already reached.
         """
+        limit = max_concurrent if (max_concurrent is not None and max_concurrent > 0) else self._max_concurrent
         async with self._lock:
-            if len(self._running) >= self._max_concurrent:
+            if len(self._running) >= limit:
                 logger.warning(
                     "Job %s rejected: concurrency limit %d reached",
                     job_id,
-                    self._max_concurrent,
+                    limit,
                 )
                 return False
 
@@ -113,7 +116,7 @@ class JobManager:
         if task is not None and not task.done():
             try:
                 await asyncio.wait_for(asyncio.shield(task), timeout=timeout)
-            except (asyncio.TimeoutError, asyncio.CancelledError):
+            except (TimeoutError, asyncio.CancelledError):
                 pass
 
     async def cancel_all(self) -> None:

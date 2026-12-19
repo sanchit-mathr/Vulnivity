@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import http.server
 import json
 import threading
-import http.server
-from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -18,9 +17,7 @@ from backend.core.tool_manager import _ADAPTER_MAP
 from backend.integrations.base_adapter import ExecutionResult, ToolAvailability
 from backend.integrations.httpx_adapter import HttpxAdapter
 from backend.integrations.katana_adapter import KatanaAdapter
-from backend.integrations.nmap_adapter import NmapAdapter
 from backend.integrations.nuclei_adapter import NucleiAdapter
-from backend.integrations.subfinder_adapter import SubfinderAdapter
 from backend.integrations.testssl_adapter import TestSSLAdapter
 from backend.integrations.zap_adapter import ZapAdapter
 from backend.modules.reconnaissance.dns_discovery import resolve_hostnames
@@ -485,6 +482,7 @@ class TestUnlimitedScanDurations:
     @pytest.mark.asyncio
     async def test_settings_allows_zero_max_scan_duration(self, db_session):
         from fastapi import HTTPException
+
         from backend.api.routes.settings import update_setting
         from backend.core.settings_service import get_effective_settings
 

@@ -1,6 +1,6 @@
 """Keep structured details alongside existing activity records."""
-from alembic import op
 import sqlalchemy as sa
+from alembic import op
 
 revision = "b84031ce4201"
 down_revision = "93e489a89520"

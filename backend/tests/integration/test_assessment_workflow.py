@@ -1,6 +1,6 @@
 """Local workflow checks. No test submits a live assessment."""
 import asyncio
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -82,7 +82,7 @@ async def running(client, db):
     path = await create(client, authorization_confirmed=True)
     item = await db.get(Assessment, path.split("/")[-1])
     item.status = AssessmentStatus.RUNNING
-    item.started_at = datetime.now(timezone.utc)
+    item.started_at = datetime.now(UTC)
     job = ScanJob(assessment_id=item.id, module_name="orchestrator",
                   status=JobStatus.RUNNING, started_at=item.started_at)
     db.add(job)
@@ -169,7 +169,7 @@ async def test_activity_cursor_and_isolation(client, db_session):
     path = await create(client)
     aid = path.split("/")[-1]
     other = await create(client)
-    stamp = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    stamp = datetime(2026, 1, 1, tzinfo=UTC)
     db_session.add_all(ActivityLog(assessment_id=aid, timestamp=stamp, event_type="review",
                                    severity="info", message="Recorded review") for _ in range(105))
     await db_session.flush()

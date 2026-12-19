@@ -1,9 +1,9 @@
 """Finding CRUD and validation routes."""
 
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
-from fastapi import Request, APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.schemas import (
@@ -201,7 +201,7 @@ async def validate_finding(
 
     update_data: dict = {
         "validation_status": validation_status,
-        "validated_at": datetime.now(timezone.utc),
+        "validated_at": datetime.now(UTC),
     }
     if notes is not None:
         update_data["validation_notes"] = notes
@@ -240,8 +240,8 @@ async def retest_finding(
     from backend.database.models import RetestStatus
     try:
         status_enum = RetestStatus(retest_status)
-    except ValueError:
-        raise HTTPException(status_code=422, detail=f"Invalid retest_status: {retest_status}")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=f"Invalid retest_status: {retest_status}") from exc
 
     repo = FindingRepository(db)
     update_data: dict = {"retest_status": status_enum}

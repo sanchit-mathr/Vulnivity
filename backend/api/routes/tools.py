@@ -32,8 +32,6 @@ async def get_nuclei_template_categories() -> dict[str, Any]:
     """
     4c: Return the available Nuclei template categories and the current saved selection.
     """
-    from sqlalchemy import select
-    from backend.database.models import AppSettings
 
     # We import db lazily to avoid circular issues
     return {
@@ -52,9 +50,11 @@ async def get_nuclei_template_categories() -> dict[str, Any]:
 @router.get("/tools/nuclei/templates/selection")
 async def get_nuclei_selection(db=Depends(get_db)) -> dict[str, Any]:
     """Return the saved Nuclei template category selection."""
-    from sqlalchemy import select
-    from backend.database.models import AppSettings
     import json
+
+    from sqlalchemy import select
+
+    from backend.database.models import AppSettings
 
     result = await db.execute(
         select(AppSettings).where(AppSettings.key == "nuclei_template_categories")
@@ -79,9 +79,11 @@ async def save_nuclei_selection(
     """
     4c: Save the user's Nuclei template category selection.
     """
-    from sqlalchemy import select
-    from backend.database.models import AppSettings
     import json
+
+    from sqlalchemy import select
+
+    from backend.database.models import AppSettings
 
     # Validate categories
     invalid = [c for c in payload.enabled_categories if c not in _NUCLEI_TEMPLATE_CATEGORIES]
@@ -115,6 +117,7 @@ async def get_last_nuclei_matches(
     4c: Return template IDs matched during the last Nuclei scan for an assessment.
     """
     from sqlalchemy import select
+
     from backend.database.models import Finding
 
     query = select(Finding.scanner_raw).where(

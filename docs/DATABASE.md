@@ -34,9 +34,17 @@ records. The table above lists the remaining relationships.
 
 ```mermaid
 erDiagram
+    ASSESSMENTS ||--o{ SCOPE_ENTRIES : bounds
+    ASSESSMENTS ||--o{ SCAN_JOBS : executes
+    ASSESSMENTS ||--o{ ASSETS : discovers
+    ASSESSMENTS ||--o{ ENDPOINTS : maps
+    ASSESSMENTS ||--o{ TECHNOLOGIES : detects
     ASSESSMENTS ||--o{ FINDINGS : groups
     ASSESSMENTS ||--o{ EVIDENCE : owns
+    ASSESSMENTS ||--o{ COVERAGE_ENTRIES : tracks
     ASSESSMENTS ||--o{ REPORTS : versions
+    ASSESSMENTS ||--o{ ACTIVITY_LOGS : logs
+    SCAN_JOBS ||--o{ ACTIVITY_LOGS : emits
     FINDINGS ||--o{ EVIDENCE : supports
     FINDINGS ||--o| REMEDIATIONS : tracks
 ```

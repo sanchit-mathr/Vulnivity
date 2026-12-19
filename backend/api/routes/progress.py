@@ -8,21 +8,26 @@ WS   /assessments/{id}/ws        — WebSocket stream (pushed every 2 s while ru
 import asyncio
 import json
 import logging
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
 from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.auth import require_auth
-from backend.core.event_manager import job_error_code, mapping_summary, public_message, public_operations
+from backend.core.event_manager import (
+    job_error_code,
+    mapping_summary,
+    public_message,
+    public_operations,
+)
 from backend.core.job_manager import get_job_manager
-from backend.database.database import get_db, AsyncSessionLocal
+from backend.database.database import AsyncSessionLocal, get_db
 from backend.database.models import (
     ActivityLog,
     Assessment,
-    EventSeverity,
     AssessmentStatus,
+    EventSeverity,
     JobStatus,
     ScanJob,
 )
@@ -77,12 +82,12 @@ async def _build_progress(assessment_id: str, db: AsyncSession) -> dict:
 
     elapsed_seconds = None
     if assessment.started_at:
-        end = assessment.completed_at or datetime.now(timezone.utc)
+        end = assessment.completed_at or datetime.now(UTC)
         start = assessment.started_at
         if start.tzinfo is None:
-            start = start.replace(tzinfo=timezone.utc)
+            start = start.replace(tzinfo=UTC)
         if end.tzinfo is None:
-            end = end.replace(tzinfo=timezone.utc)
+            end = end.replace(tzinfo=UTC)
         elapsed_seconds = round((end - start).total_seconds(), 1)
 
     # Find orchestrator job id to check live asyncio task status
@@ -193,7 +198,7 @@ async def progress_websocket(assessment_id: str, websocket: WebSocket) -> None:
 
             await asyncio.sleep(2)
 
-    except (HTTPException, asyncio.TimeoutError, KeyError):
+    except (TimeoutError, HTTPException, KeyError):
         logger.warning("code=WS-4401 assessment=%s", assessment_id)
         await websocket.close(code=4401)
     except WebSocketDisconnect:
@@ -236,7 +241,7 @@ async def activity_history(
         query = query.where(ActivityLog.details["finding_id"].as_string() == finding_id)
 
     def utc(value: datetime) -> datetime:
-        return value.astimezone(timezone.utc).replace(tzinfo=None) if value.tzinfo else value
+        return value.astimezone(UTC).replace(tzinfo=None) if value.tzinfo else value
 
     if since and until and utc(since) > utc(until):
         raise HTTPException(422, "Start time must precede end time")

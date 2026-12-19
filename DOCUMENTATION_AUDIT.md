@@ -17,7 +17,7 @@ is the final guide map.
 | [Security model](docs/SECURITY_MODEL.md) | Added source-backed control descriptions. Retained local deployment limits and backup guidance. |
 | [Database](docs/DATABASE.md), [Scanner integrations](docs/SCANNER_INTEGRATIONS.md) | Added references for storage relationships and integration availability. |
 | [User guide](docs/USER_GUIDE.md), [Reports](docs/REPORTS.md) | Added UI navigation, report inputs and artifact lifecycle. Kept review and verification procedures. |
-| [Implementation plan](docs/IMPLEMENTATION_PLAN.md), [Technical walkthrough](explanation.md) | Marked earlier walkthrough details and milestone evidence as historical. Added current source and test pointers. |
+| [Implementation plan](docs/IMPLEMENTATION_PLAN.md), [Technical walkthrough](docs/archive/explanation.md) | Marked earlier walkthrough details and milestone evidence as historical (later archived to `docs/archive/explanation.md`). |
 | [Frontend README](frontend/README.md) | Replaced generic Vite template material with current workspace commands, configuration and links. |
 | [Demo walkthrough](docs/DEMO_WALKTHROUGH.md), [Local demo](docs/LOCAL_DEMO.md), [Technical demo](docs/TECHNICAL_DEMO_SCRIPT.md) | Preserved their distinct saved-record, disposable-data and presentation workflows. |
 | [Index](docs/INDEX.md), this audit | Added navigation and verification records. |

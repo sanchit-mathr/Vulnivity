@@ -7,7 +7,7 @@ import pytest
 from scripts.start_local import StartupError, check_endpoint, preflight, ready
 
 
-@pytest.mark.parametrize("host,port", [("0.0.0.0", 8000), ("127.0.0.1", 65536), ("::1", 0)])
+@pytest.mark.parametrize("host,port", [("0.0.0.0", 8000), ("127.0.0.1", 65536), ("::1", 0)])  # noqa: S104
 def test_invalid_binding(host, port):
     with pytest.raises(StartupError, match="STARTUP-CONFIG"):
         check_endpoint(host, port, "test")

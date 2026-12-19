@@ -2,15 +2,11 @@
 
 import logging
 import uuid
+from datetime import UTC, datetime
 from urllib.parse import urlsplit
-from sqlalchemy import select
-from backend.core.event_manager import EventManager
-from backend.core.scope_manager import ScopeManager
-from backend.core.settings_service import get_effective_settings
-from backend.database.models import Assessment
-from datetime import datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.api.schemas import (
@@ -21,8 +17,11 @@ from backend.api.schemas import (
     AssessmentUpdate,
     MessageResponse,
 )
+from backend.core.event_manager import EventManager
+from backend.core.scope_manager import ScopeManager
+from backend.core.settings_service import get_effective_settings
 from backend.database.database import get_db
-from backend.database.models import AssessmentStatus, ScopeEntry, ActivityLog
+from backend.database.models import ActivityLog, Assessment, AssessmentStatus, ScopeEntry
 from backend.database.repositories import AssessmentRepository
 
 logger = logging.getLogger("Vulnivity.api.assessments")
@@ -30,7 +29,7 @@ router = APIRouter(prefix="/assessments", tags=["Assessments"])
 
 
 def _generate_code() -> str:
-    year = datetime.now(timezone.utc).year
+    year = datetime.now(UTC).year
     short = uuid.uuid4().hex[:6].upper()
     return f"VAPT-{year}-{short}"
 

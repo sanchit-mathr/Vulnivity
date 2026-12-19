@@ -16,10 +16,11 @@ import time
 from collections import defaultdict, deque
 
 from starlette.middleware.base import BaseHTTPMiddleware
-from backend.core.logging_config import request_id
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.types import ASGIApp
+
+from backend.core.logging_config import request_id
 
 logger = logging.getLogger("Vulnivity.core.rate_limiter")
 

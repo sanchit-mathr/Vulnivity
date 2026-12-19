@@ -12,11 +12,11 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, field_serializer
-from sqlalchemy import select, func
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.database.database import get_db
 from backend.api.display import display_location
+from backend.database.database import get_db
 from backend.database.models import Asset, CoverageEntry, Endpoint, Technology
 from backend.database.repositories import AssessmentRepository
 
@@ -48,7 +48,7 @@ class AssetResponse(InventoryRecord):
 
     @field_serializer("asset_value")
     def location(self, value: str) -> str:
-        return display_location(value)
+        return display_location(value) or value
 
 
 class EndpointResponse(BaseModel):
@@ -67,7 +67,7 @@ class EndpointResponse(BaseModel):
 
     @field_serializer("url", "path")
     def location(self, value: str) -> str:
-        return display_location(value)
+        return display_location(value) or value
 
     @field_serializer("parameters")
     def names_only(self, value: dict | None) -> dict | None:
@@ -228,7 +228,7 @@ async def recon_summary(
         assessment_id=assessment_id,
         assets_total=assets_total,
         endpoints_total=ep_count,
-        technologies_total=tech_count,
+        technologies_total=tech_count or 0,
         asset_types=asset_types,
         top_technologies=techs,
     )

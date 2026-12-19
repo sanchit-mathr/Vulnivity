@@ -79,8 +79,9 @@ async def test_independent_inventory_errors(client, monkeypatch):
 
 async def test_rate_limit_preserves_reference_and_avoids_request_data():
     from httpx import ASGITransport, AsyncClient
-    from backend.main import create_app
+
     from backend.core.rate_limiter import RateLimitMiddleware
+    from backend.main import create_app
 
     isolated = create_app()
     for layer in isolated.user_middleware:

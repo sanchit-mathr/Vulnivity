@@ -1,9 +1,7 @@
 """Unit tests for the evidence manager."""
 
+
 import pytest
-from pathlib import Path
-import tempfile
-import os
 
 # Patch the evidence dir to a temp directory for tests
 import backend.core.evidence_manager as em_module

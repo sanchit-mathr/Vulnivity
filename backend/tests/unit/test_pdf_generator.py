@@ -11,14 +11,13 @@ Verifies that:
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
 from backend.reporting.pdf_generator import generate_pdf
 from backend.reporting.report_data import ReportData, ReportFinding
-
 
 # ---------------------------------------------------------------------------
 # Shared fixture data
@@ -65,7 +64,7 @@ def _make_report_data(report_type: str) -> ReportData:
         report_type=report_type,
         report_id="test-report-id-001",
         report_version=1,
-        generated_at=datetime(2025, 1, 15, 10, 0, 0, tzinfo=timezone.utc),
+        generated_at=datetime(2025, 1, 15, 10, 0, 0, tzinfo=UTC),
         organization="Test Organisation Ltd",
         prepared_by="Automated Test Suite",
         assessment={"id": "test-assessment-001", "name": "Test Assessment"},
@@ -73,8 +72,8 @@ def _make_report_data(report_type: str) -> ReportData:
         target_url="https://example.com",
         environment="staging",
         scan_profile="standard",
-        started_at=datetime(2025, 1, 15, 8, 0, 0, tzinfo=timezone.utc),
-        completed_at=datetime(2025, 1, 15, 9, 55, 0, tzinfo=timezone.utc),
+        started_at=datetime(2025, 1, 15, 8, 0, 0, tzinfo=UTC),
+        completed_at=datetime(2025, 1, 15, 9, 55, 0, tzinfo=UTC),
         scope_entries=[
             {
                 "type": "domain",

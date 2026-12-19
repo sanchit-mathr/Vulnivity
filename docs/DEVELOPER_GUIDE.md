@@ -14,15 +14,16 @@ Use a disposable database with separate evidence, report, temporary and log dire
 
 ## Focused regression checks
 
-From the root after [setup](INSTALLATION.md), run the suites relevant to the change. Review fixtures for local dependencies before running them.
+Run backend commands from the `vulnivity/` application root (so `backend.*` imports and subprocess checks resolve cleanly). Review fixtures for local dependencies before running them.
 
 ```powershell
-.\.venv\Scripts\python.exe -m pytest -q backend/tests/integration/test_recovery_accounting.py
-.\.venv\Scripts\python.exe -m pytest -q backend/tests/integration/test_phase5_api.py
-.\.venv\Scripts\python.exe -m pytest -q backend/tests/unit/test_pdf_generator.py
+.\.venv\Scripts\python.exe -m pytest -q backend/tests/
+.\.venv\Scripts\python.exe -m ruff check backend
+.\.venv\Scripts\python.exe -m mypy backend
 Push-Location frontend
 try {
     npm test
+    npm run lint
     npm run build
 } finally {
     Pop-Location

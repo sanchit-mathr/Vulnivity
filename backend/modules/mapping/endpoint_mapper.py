@@ -15,7 +15,7 @@ import asyncio
 import logging
 import re
 import xml.etree.ElementTree as ET
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from urllib.parse import urljoin, urlparse, urlunparse
 
 import httpx
@@ -170,7 +170,8 @@ async def _discover_html_js_api_surface(
                                     status_code=None, content_type=None,
                                     parameters={}, discovery_source="js_api_pattern",
                                 ))
-                except Exception:
+                except Exception as exc:
+                    logger.debug("JS script fetch skipped for %s: %s", js_url, exc)
                     continue
 
             # Common API spec checks (Stage G) when enabled and in scope
@@ -190,7 +191,8 @@ async def _discover_html_js_api_surface(
                                 content_type=doc_resp.headers.get("content-type"),
                                 parameters={}, discovery_source="api_discovery",
                             ))
-                    except Exception:
+                    except Exception as exc:
+                        logger.debug("API doc probe skipped for %s: %s", doc_url, exc)
                         continue
     except Exception as exc:
         logger.debug("HTML/JS/API surface discovery failed for %s: %s", target_url, exc)
@@ -247,7 +249,10 @@ async def _fetch_sitemap(target_url: str, scope: ScopeManager) -> list[Discovere
             resp = await client.get(sitemap_url)
         if resp.status_code != 200:
             return endpoints
-        root = ET.fromstring(resp.text)
+        if "<!DOCTYPE" in resp.text or "<!ENTITY" in resp.text:
+            logger.warning("Rejected sitemap.xml with DOCTYPE/ENTITY declaration for %s", target_url)
+            return endpoints
+        root = ET.fromstring(resp.text)  # noqa: S314 - DOCTYPE/ENTITY rejected above
         ns = {"sm": "http://www.sitemaps.org/schemas/sitemap/0.9"}
         for loc in root.findall(".//sm:loc", ns):
             url = (loc.text or "").strip()
@@ -281,7 +286,15 @@ async def _run_katana(
     if not avail.available:
         return [], f"Katana not installed — crawler skipped. {avail.platform_notes or ''}"
 
+    try:
+        from backend.core.tool_config_loader import get_tool_config
+        katana_cfg = get_tool_config("katana")
+    except Exception:
+        katana_cfg = {}
+
     config: dict = {"depth": depth, "max_urls": max_urls, "rate_limit": rate_limit}
+    if katana_cfg.get("concurrency"):
+        config["concurrency"] = int(katana_cfg["concurrency"])
     if assessment_id:
         config["assessment_id"] = assessment_id
 

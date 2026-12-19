@@ -19,7 +19,7 @@ Start with the first failed step. Record its timestamp and code before restartin
 For the default ports, inspect listeners in a second PowerShell window.
 
 ```powershell
-Get-NetTCPConnection -State Listen -LocalPort 8000,5173,8080 -ErrorAction SilentlyContinue |
+Get-NetTCPConnection -State Listen -LocalPort 8000,5173,8090 -ErrorAction SilentlyContinue |
   Select-Object LocalAddress,LocalPort,OwningProcess
 ```
 

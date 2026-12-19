@@ -10,22 +10,26 @@ from __future__ import annotations
 import hashlib
 import logging
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.config import settings
 from backend.database.models import Assessment, Report, ReportStatus, ReportType
-from backend.reporting.report_data import build_report_data
 from backend.reporting.pdf_generator import generate_pdf
+from backend.reporting.report_data import build_report_data
 from backend.reporting.report_validator import ValidationError, validate_report
+
+if TYPE_CHECKING:
+    from backend.reporting.report_data import ReportData
 
 logger = logging.getLogger("Vulnivity.reporting.report_generator")
 
 
-def validate_report_data(report_data: "ReportData", report_type: str) -> None:  # type: ignore[name-defined]
+def validate_report_data(report_data: ReportData, report_type: str) -> None:
     """
     Validate report data before PDF generation.
     Raises ValidationError if critical data is missing.
@@ -78,10 +82,10 @@ async def generate_report(
     # Validate report type
     try:
         report_type_enum = ReportType(report_type)
-    except ValueError:
+    except ValueError as exc:
         raise ValueError(
             f"Invalid report_type '{report_type}'. Must be 'executive_summary' or 'full_technical'."
-        )
+        ) from exc
 
     # Create pending Report record
     report_id = str(uuid.uuid4())
@@ -153,7 +157,7 @@ async def generate_report(
             "content_type": "application/pdf",
             "finding_counts": report_data.finding_counts,
         }
-        report.generated_at = datetime.now(timezone.utc)
+        report.generated_at = datetime.now(UTC)
         report.status = ReportStatus.COMPLETED
         await db.flush()
 

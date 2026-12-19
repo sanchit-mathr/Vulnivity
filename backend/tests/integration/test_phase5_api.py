@@ -1,5 +1,7 @@
 """Integration tests for Phase 5 API endpoints."""
 
+from datetime import UTC
+
 import pytest
 from httpx import AsyncClient
 
@@ -279,7 +281,7 @@ async def test_review_page_filters_and_total(client: AsyncClient):
         })
         assert result.status_code == 201
         assert result.json()["scanner_raw"] is None
-    params = dict(search="100%", assessment_id=aid, category="policy", asset="local",
+    params: dict[str, str | int] = dict(search="100%", assessment_id=aid, category="policy", asset="local",
                   endpoint="review", source="manual", limit=1)
     pages = [(await client.get("/api/v1/findings", params={**params, "skip": i})).json()
              for i in range(3)]
@@ -457,8 +459,9 @@ def test_mapping_summary_never_invents_tool_execution():
     ("completed", 0, (4, 0, 0), "completed"),
 ])
 async def test_operation_history(client, db_session, state, exit_code, counts, expected):
-    from datetime import datetime, timezone, timedelta
+    from datetime import datetime, timedelta
     from unittest.mock import Mock
+
     from backend.core.orchestrator import _make_job, _operation
 
     aid, _ = await _make_assessment_with_finding(client)
@@ -468,7 +471,7 @@ async def test_operation_history(client, db_session, state, exit_code, counts, e
     process = Mock(returncode=exit_code)
     reason = "Fixture reason api_key=hidden" if expected != "completed" else None
     _operation(job, "fixture", state, exit_code=process.returncode,
-               started=datetime.now(timezone.utc) - timedelta(seconds=1),
+               started=datetime.now(UTC) - timedelta(seconds=1),
                parsed_count=counts[0], accepted_count=counts[1], saved_count=counts[2],
                reason=reason, error_code="secret=hidden")
     await db_session.commit()

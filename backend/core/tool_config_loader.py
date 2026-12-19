@@ -1,8 +1,8 @@
 """
 Tool configuration loader.
 
-Loads tool settings from `config/tool_config.yaml` and optional overrides from
-`tool_config.yaml` at the repository root. Caches parsed YAML with safe defaults.
+Loads authoritative tool settings from `config/tool_config.yaml` and optional
+local overrides from `tool_config.yaml` if present. Caches parsed YAML with safe defaults.
 """
 
 from __future__ import annotations
@@ -11,7 +11,7 @@ import logging
 from pathlib import Path
 from typing import Any
 
-import yaml
+import yaml  # type: ignore[import-untyped]
 
 logger = logging.getLogger("Vulnivity.core.tool_config_loader")
 
@@ -21,7 +21,10 @@ _ROOT_YAML = _REPO_ROOT / "tool_config.yaml"
 
 _DEFAULT_TOOL_CONFIG: dict[str, dict[str, Any]] = {
     "nmap": {
-        "default_ports": "21,22,23,25,53,80,110,111,135,139,143,443,445,993,995,1723,3306,3389,5900,8080,8443,8888",
+        "default_ports": (
+            "21,22,23,25,53,80,110,111,135,139,143,443,445,993,995,"
+            "1723,3306,3389,5900,8080,8443,8888"
+        ),
         "timing": "T3",
         "timeout_seconds": 0,
     },
@@ -72,7 +75,7 @@ def _read_yaml(path: Path) -> dict[str, Any]:
 
 
 def load_tool_configs(force_reload: bool = False) -> dict[str, dict[str, Any]]:
-    """Load and merge tool configurations from config/tool_config.yaml and tool_config.yaml."""
+    """Load and merge tool configurations from config/tool_config.yaml."""
     global _cached_tool_config
     if _cached_tool_config is not None and not force_reload:
         return _cached_tool_config
@@ -80,15 +83,19 @@ def load_tool_configs(force_reload: bool = False) -> dict[str, dict[str, Any]]:
     merged: dict[str, dict[str, Any]] = {k: dict(v) for k, v in _DEFAULT_TOOL_CONFIG.items()}
 
     config_data = _read_yaml(_CONFIG_YAML)
-    tools_section = config_data.get("tools") if isinstance(config_data.get("tools"), dict) else {}
-    for tool_key, values in tools_section.items():
-        if isinstance(values, dict):
-            merged.setdefault(tool_key, {}).update(values)
+    tools_section = config_data.get("tools")
+    if isinstance(tools_section, dict):
+        for tool_key, values in tools_section.items():
+            if isinstance(values, dict):
+                merged.setdefault(tool_key, {}).update(values)
 
-    root_data = _read_yaml(_ROOT_YAML)
-    for tool_key in _DEFAULT_TOOL_CONFIG:
-        if isinstance(root_data.get(tool_key), dict):
-            merged.setdefault(tool_key, {}).update(root_data[tool_key])
+    # Support optional local override file if present without failing when removed
+    if _ROOT_YAML.is_file():
+        root_data = _read_yaml(_ROOT_YAML)
+        for tool_key in _DEFAULT_TOOL_CONFIG:
+            override = root_data.get(tool_key)
+            if isinstance(override, dict):
+                merged.setdefault(tool_key, {}).update(override)
 
     _cached_tool_config = merged
     return merged

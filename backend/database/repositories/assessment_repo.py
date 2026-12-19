@@ -3,7 +3,7 @@ Assessment repository — database access layer for assessments.
 All queries go through this module; route handlers do not write SQL directly.
 """
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import func, select
@@ -66,7 +66,7 @@ class AssessmentRepository:
             return None
         for key, value in data.items():
             setattr(assessment, key, value)
-        assessment.updated_at = datetime.now(timezone.utc)
+        assessment.updated_at = datetime.now(UTC)
         await self._db.flush()
         await self._db.refresh(assessment)
         return assessment

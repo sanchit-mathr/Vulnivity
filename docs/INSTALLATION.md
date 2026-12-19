@@ -20,10 +20,6 @@ Both path checks should return `True`. If either fails, check the [workspace lay
 
 The script creates or reuses `.venv`, installs Python requirements and frontend packages, initializes the database and seeds missing defaults. It copies `.env.example` if `.env` is absent. Initialization runs **before** that copy. For a custom database, prepare the root `.env` before setup and check the initialization path. Keep that output private.
 
-### Missing dependency on a fresh checkout
-
-The current backend imports `requests` through the ZAP adapter, but the pinned requirements omit it. If the launcher reports `STARTUP-DEPENDENCY` with `requests`, install that dependency into the project virtual environment. Use `.\.venv\Scripts\python.exe -m pip install requests` on Windows or `.venv/bin/python -m pip install requests` on Linux. Then repeat the isolated startup check.
-
 ## Check the configuration
 
 | Root setting | Usual value | Why it matters |
@@ -31,14 +27,11 @@ The current backend imports `requests` through the ZAP adapter, but the pinned r
 | `APP_HOST` | `::1` | API loopback. The launcher also accepts `127.0.0.1`. |
 | `APP_PORT` | `8000` | Direct API and Vite proxy destination |
 | `FRONTEND_PORT` | `5173` | Browser address on IPv4 loopback |
-| `ZAP_PORT` | `8080` | Must differ from both application ports |
+| `ZAP_PORT` | `8090` | Must differ from both application ports (`APP_PORT` and `FRONTEND_PORT`) |
 | `DATABASE_URL` | `sqlite+aiosqlite:///./data/database/vulnivity.db` | Persistent database in the example configuration |
 | `EVIDENCE_DIR`, `REPORTS_DIR`, `LOGS_DIR` | `data/evidence`, `data/reports`, `data/logs` | Separate files that a database backup alone omits |
 
-The setup scripts can copy a comma-separated `CORS_ORIGINS` entry from
-`.env.example`. With the pinned settings library this entry produces a
-`SettingsError` on startup. Remove that line to use the built-in defaults or
-replace it in the root `.env` with a JSON array before running the launcher.
+`.env.example` defines `CORS_ORIGINS` as a JSON array matching the pinned `pydantic-settings` parser:
 
 ```dotenv
 CORS_ORIGINS=["http://localhost:5173","http://127.0.0.1:5173"]
