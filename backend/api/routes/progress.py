@@ -15,7 +15,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSock
 from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.core.auth import require_auth
+from backend.core.auth import SESSION_COOKIE_NAME, require_auth_token
 from backend.core.event_manager import (
     job_error_code,
     mapping_summary,
@@ -170,12 +170,13 @@ async def progress_websocket(assessment_id: str, websocket: WebSocket) -> None:
     Closes automatically when the assessment reaches a terminal state.
     """
     await websocket.accept()
-    # Browser sockets cannot send an Authorization header. Authenticate
-    # the first frame before reading any records and reject expired sessions.
+    # Browser sockets use either the HttpOnly session cookie forwarded on upgrade
+    # or an explicit token sent in the first frame (API/test clients).
     try:
-        token = await asyncio.wait_for(websocket.receive_text(), timeout=5)
+        first_frame = await asyncio.wait_for(websocket.receive_text(), timeout=5)
+        token = first_frame or websocket.cookies.get(SESSION_COOKIE_NAME) or ""
         while True:
-            await require_auth(token)
+            await require_auth_token(token)
             async with AsyncSessionLocal() as db:
                 snapshot = await _build_progress(assessment_id, db)
 

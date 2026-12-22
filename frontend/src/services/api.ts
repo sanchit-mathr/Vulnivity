@@ -1,11 +1,12 @@
 /**
  * Base API client using the browser's fetch API.
  * All requests go to /api/v1 which Vite proxies to the FastAPI backend.
- * JWT token is read from localStorage and attached as a Bearer header.
+ * Browser auth uses HttpOnly SameSite=Strict session cookies plus double-submit CSRF tokens.
  */
 
 const BASE_URL = '/api/v1'
 const TOKEN_KEY = 'vulnivity_token'
+const CSRF_COOKIE = 'vulnivity_csrf'
 
 export class ApiError extends Error {
   constructor(
@@ -26,6 +27,17 @@ export function getToken(): string | null {
   return localStorage.getItem(TOKEN_KEY)
 }
 
+function getCsrfToken(): string | null {
+  if (typeof document === 'undefined' || typeof document.cookie !== 'string') return null
+  for (const part of document.cookie.split(';')) {
+    const trimmed = part.trim()
+    if (trimmed.startsWith(`${CSRF_COOKIE}=`)) {
+      return decodeURIComponent(trimmed.slice(CSRF_COOKIE.length + 1))
+    }
+  }
+  return null
+}
+
 async function send(
   method: string,
   path: string,
@@ -36,12 +48,19 @@ async function send(
     Accept: '*/*',
   }
   const token = getToken()
-  const login = path === '/auth/token'
-  if (token && !login) {
+  const isUnauthPost = path === '/auth/token' || path === '/auth/setup'
+  if (token && !isUnauthPost) {
     headers['Authorization'] = `Bearer ${token}`
   }
+  const upperMethod = method.toUpperCase()
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(upperMethod)) {
+    const csrf = getCsrfToken()
+    if (csrf) {
+      headers['X-CSRF-Token'] = csrf
+    }
+  }
 
-  const init: RequestInit = { method, headers }
+  const init: RequestInit = { method, headers, credentials: 'same-origin' }
   if (body instanceof FormData || body instanceof URLSearchParams) {
     init.body = body
   } else if (body !== undefined) {
@@ -74,8 +93,8 @@ async function send(
         detail = 'The local API did not respond through Vite. Check the start.ps1 terminal and configured ports.'
       }
     }
-    if (response.status === 401 && !login) {
-      localStorage.removeItem(TOKEN_KEY)
+    if (response.status === 401 && !isUnauthPost) {
+      if (typeof localStorage !== 'undefined') localStorage.removeItem(TOKEN_KEY)
       window.dispatchEvent(new Event('vulnivity-session-expired'))
       detail = 'Session expired. Please sign in again.'
     }

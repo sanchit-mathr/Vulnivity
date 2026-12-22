@@ -18,6 +18,7 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
 
 from backend.config import settings
+from backend.core.auth import _sync_revocation_state, ensure_persistent_signing_key
 from backend.core.event_manager import public_message
 from backend.core.job_manager import get_job_manager
 from backend.core.logging_config import cleanup_old_logs, configure_logging, request_id
@@ -31,6 +32,7 @@ logger = logging.getLogger("Vulnivity.main")
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # --- Startup ---
     settings.ensure_directories()
+    ensure_persistent_signing_key()
     configure_logging(
         log_level=settings.log_level,
         logs_dir=settings.logs_dir,
@@ -45,11 +47,12 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         raise
     logger.info("Database initialized")
 
-    # Recover stale jobs from any previous unclean shutdown
+    # Recover stale jobs and hydrate auth revocation state
     from backend.core.recovery import recover_stale_jobs
     try:
         async with AsyncSessionLocal() as session:
             recovered = await recover_stale_jobs(session)
+            await _sync_revocation_state(session)
     except Exception as exc:
         logger.error("code=STARTUP-RECOVERY exception=%s", type(exc).__name__)
         raise

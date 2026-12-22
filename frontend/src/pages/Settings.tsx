@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Save, RotateCcw, AlertTriangle, CheckCircle2 } from 'lucide-react'
-import { api } from '../services/api'
+import { Save, RotateCcw, AlertTriangle, CheckCircle2, KeyRound, Shield, LogOut } from 'lucide-react'
+import { api, apiDate } from '../services/api'
+import type { AuthSessionInfo, AuthStatus } from '../types'
 import { applyTheme, normalizeTheme } from '../theme'
 import LoadingSpinner from '../components/common/LoadingSpinner'
 
@@ -172,8 +173,67 @@ export default function Settings() {
   const [error, setError] = useState<string | null>(null)
   const [confirmReset, setConfirmReset] = useState(false)
   const [restoring, setRestoring] = useState(false)
+  const [session, setSession] = useState<AuthSessionInfo | null>(null)
+  const [currentPassword, setCurrentPassword] = useState('')
+  const [newPassword, setNewPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
+  const [pwBusy, setPwBusy] = useState(false)
+  const [pwError, setPwError] = useState<string | null>(null)
+  const [pwSuccess, setPwSuccess] = useState<string | null>(null)
+  const [revokingAll, setRevokingAll] = useState(false)
+
+  function loadAuthSession() {
+    api
+      .get<AuthStatus>('/auth/status')
+      .then((res) => setSession(res.session))
+      .catch(() => {})
+  }
+
+  async function handleChangePassword(e: React.FormEvent) {
+    e.preventDefault()
+    setPwError(null)
+    setPwSuccess(null)
+    if (newPassword.length < 8) {
+      setPwError('New password must be at least 8 characters long.')
+      return
+    }
+    if (newPassword !== confirmPassword) {
+      setPwError('New passwords do not match.')
+      return
+    }
+    setPwBusy(true)
+    try {
+      await api.post('/auth/change-password', {
+        current_password: currentPassword,
+        new_password: newPassword,
+        confirm_password: confirmPassword,
+      })
+      setCurrentPassword('')
+      setNewPassword('')
+      setConfirmPassword('')
+      setPwSuccess('Password updated. All other active sessions have been signed out.')
+      loadAuthSession()
+      window.dispatchEvent(new Event('vulnivity-auth-refresh'))
+    } catch (err) {
+      setPwError(err instanceof Error ? err.message : 'Failed to update password.')
+    } finally {
+      setPwBusy(false)
+    }
+  }
+
+  async function handleRevokeAllSessions() {
+    setRevokingAll(true)
+    try {
+      await api.post('/auth/logout-all')
+      window.dispatchEvent(new Event('vulnivity-session-expired'))
+    } catch (err) {
+      setPwError(err instanceof Error ? err.message : 'Failed to revoke sessions.')
+      setRevokingAll(false)
+    }
+  }
 
   useEffect(() => {
+    loadAuthSession()
     api
       .get<Record<string, SettingEntry>>('/settings')
       .then((data) => {
@@ -435,6 +495,95 @@ export default function Settings() {
       )}
 
       <div className="space-y-6">
+        <section className="space-y-3">
+          <h2 className="text-xs font-semibold uppercase tracking-wider text-gray-400">
+            Account & Session Security
+          </h2>
+          <div className="card space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Shield size={16} className="text-accent" />
+                <span className="text-sm font-medium text-gray-200">Active Session</span>
+                <span className="text-[11px] px-1.5 py-0.5 rounded border border-green-700/60 bg-green-900/30 text-green-300">
+                  HttpOnly Cookie
+                </span>
+              </div>
+              <button
+                type="button"
+                className="btn-secondary text-xs py-1 px-2.5 flex items-center gap-1.5"
+                onClick={handleRevokeAllSessions}
+                disabled={revokingAll}
+              >
+                <LogOut size={13} />
+                {revokingAll ? 'Signing out…' : 'Sign out all sessions'}
+              </button>
+            </div>
+            {session ? (
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs text-gray-400">
+                <div>
+                  <span className="block text-gray-500">Session ID</span>
+                  <code className="text-gray-300">{session.session_id.slice(0, 14)}</code>
+                </div>
+                <div>
+                  <span className="block text-gray-500">Signed in</span>
+                  <span className="text-gray-300">{apiDate(session.issued_at).toLocaleString()}</span>
+                </div>
+                <div>
+                  <span className="block text-gray-500">Expires at</span>
+                  <span className="text-gray-300">{apiDate(session.expires_at).toLocaleString()}</span>
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-gray-500">Session metadata unavailable.</p>
+            )}
+          </div>
+
+          <form onSubmit={handleChangePassword} className="card space-y-3">
+            <div className="flex items-center gap-2">
+              <KeyRound size={16} className="text-accent" />
+              <span className="text-sm font-medium text-gray-200">Change Admin Password</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <input
+                type="password"
+                className="input text-sm"
+                placeholder="Current password"
+                autoComplete="current-password"
+                value={currentPassword}
+                onChange={(e) => setCurrentPassword(e.target.value)}
+                required
+              />
+              <input
+                type="password"
+                className="input text-sm"
+                placeholder="New password (min 8 chars)"
+                autoComplete="new-password"
+                minLength={8}
+                value={newPassword}
+                onChange={(e) => setNewPassword(e.target.value)}
+                required
+              />
+              <input
+                type="password"
+                className="input text-sm"
+                placeholder="Confirm new password"
+                autoComplete="new-password"
+                minLength={8}
+                value={confirmPassword}
+                onChange={(e) => setConfirmPassword(e.target.value)}
+                required
+              />
+            </div>
+            {pwError && <p role="alert" className="text-xs text-red-400">{pwError}</p>}
+            {pwSuccess && <p role="status" className="text-xs text-green-400">{pwSuccess}</p>}
+            <div>
+              <button type="submit" className="btn-primary text-sm py-1.5 px-3" disabled={pwBusy}>
+                {pwBusy ? 'Updating password…' : 'Update Password'}
+              </button>
+            </div>
+          </form>
+        </section>
+
         {groupedSettings.map(([category, items]) => (
           <section key={category} className="space-y-3">
             <h2 className="text-xs font-semibold uppercase tracking-wider text-gray-400">

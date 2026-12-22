@@ -5,12 +5,18 @@ All settings are loaded from environment variables or a .env file.
 
 import secrets
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, Self
 
-from pydantic import field_validator
+from pydantic import PrivateAttr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+_PLACEHOLDER_SECRETS = frozenset({
+    "",
+    "dev-secret-key-change-in-production",
+    "change-this-to-a-long-random-secret-key",
+})
 
 
 class Settings(BaseSettings):
@@ -27,13 +33,23 @@ class Settings(BaseSettings):
     frontend_port: int = 5173
     debug: bool = False
     secret_key: str = ""
+    _ephemeral_secret: bool = PrivateAttr(default=False)
 
     @field_validator("secret_key")
     @classmethod
     def private_signing_key(cls, value: str) -> str:
-        if value.strip() in {"", "dev-secret-key-change-in-production", "change-this-to-a-long-random-secret-key"}:
+        if value.strip() in _PLACEHOLDER_SECRETS:
             return secrets.token_urlsafe(48)
         return value
+
+    @model_validator(mode="wrap")
+    @classmethod
+    def _track_ephemeral_secret(cls, values: Any, handler: Any) -> Self:
+        raw = str(values.get("secret_key") or "").strip() if isinstance(values, dict) else ""
+        instance = handler(values)
+        if raw in _PLACEHOLDER_SECRETS:
+            instance._ephemeral_secret = True
+        return instance
 
     # Database
     database_url: str = f"sqlite+aiosqlite:///{BASE_DIR}/data/database/vulnivity.db"

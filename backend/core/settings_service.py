@@ -11,7 +11,14 @@ from backend.config import settings as env_settings
 logger = logging.getLogger("Vulnivity.core.settings_service")
 
 # Keys considered sensitive — never logged, never returned in bulk reads
-_SENSITIVE_KEYS = frozenset({"secret_key", "nvd_api_key", "zap_api_key"})
+_SENSITIVE_KEYS = frozenset({
+    "secret_key",
+    "nvd_api_key",
+    "zap_api_key",
+    "admin_password",
+    "auth_token_version",
+    "auth_revoked_jtis",
+})
 
 # Mapping from AppSettings key → Settings attribute and type coercion
 _SETTING_MAP: dict[str, tuple[str, type]] = {

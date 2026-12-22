@@ -16,7 +16,14 @@ logger = logging.getLogger("Vulnivity.api.settings")
 router = APIRouter(prefix="/settings", tags=["Settings"])
 
 # Settings that must never be returned to the frontend
-_SENSITIVE_KEYS = {"secret_key", "nvd_api_key", "zap_api_key"}
+_SENSITIVE_KEYS = {
+    "secret_key",
+    "nvd_api_key",
+    "zap_api_key",
+    "admin_password",
+    "auth_token_version",
+    "auth_revoked_jtis",
+}
 
 # Default settings with descriptions
 _DEFAULTS: dict[str, tuple[str, str]] = {

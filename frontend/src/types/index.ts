@@ -177,3 +177,16 @@ export interface PaginatedResponse<T> {
   skip: number
   limit: number
 }
+
+export interface AuthSessionInfo {
+  session_id: string
+  issued_at: string
+  expires_at: string
+}
+
+export interface AuthStatus {
+  setup_required: boolean
+  authenticated: boolean
+  username: string | null
+  session: AuthSessionInfo | null
+}

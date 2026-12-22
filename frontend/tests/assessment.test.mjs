@@ -139,3 +139,20 @@ test('activity history renders always-visible disabled clear filters button and 
     assert.match(html, /aria-label="Activity tool"[^>]*aria-haspopup="listbox"/)
   } finally { await server.close() }
 })
+
+
+test('login page removes default password hint and renders first-time setup flow', async () => {
+  const server = await createServer({ server: { middlewareMode: true, hmr: false, watch: null },
+    optimizeDeps: { noDiscovery: true }, appType: 'custom' })
+  try {
+    const { default: Login } = await server.ssrLoadModule('/src/pages/Login.tsx')
+    const signInHtml = renderToStaticMarkup(React.createElement(Login, { setupRequired: false, onLogin: () => {} }))
+    assert.doesNotMatch(signInHtml, /Default: vulnivity/)
+    assert.match(signInHtml, /Sign in/)
+
+    const setupHtml = renderToStaticMarkup(React.createElement(Login, { setupRequired: true, onLogin: () => {} }))
+    assert.doesNotMatch(setupHtml, /Default: vulnivity/)
+    assert.match(setupHtml, /Create Admin Password/)
+    assert.match(setupHtml, /Confirm Password/)
+  } finally { await server.close() }
+})
