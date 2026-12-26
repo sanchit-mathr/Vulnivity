@@ -244,6 +244,8 @@ def create_app() -> FastAPI:
                 level = logging.ERROR
             elif status >= 400:
                 level = logging.WARNING
+            elif route == "/api/v1/health" and status == 200 and not response.headers.get("X-Error-Code"):
+                level = logging.DEBUG
             logger.log(level, "method=%s route=%s status=%d code=%s duration_ms=%.1f",
                        request.method, route, status, response.headers.get("X-Error-Code", "-"),
                        (time.monotonic() - started) * 1000)
