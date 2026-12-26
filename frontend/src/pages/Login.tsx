@@ -4,27 +4,47 @@ import { useState } from 'react'
 import { ShieldCheck } from 'lucide-react'
 
 interface Props {
-  onLogin: (token: string) => void
+  setupRequired?: boolean
+  onLogin: () => void
 }
 
-export default function Login({ onLogin }: Props) {
+export default function Login({ setupRequired = false, onLogin }: Props) {
   const [username, setUsername] = useState('admin')
   const [password, setPassword] = useState('')
+  const [confirmPassword, setConfirmPassword] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   async function submit(e: React.FormEvent) {
     e.preventDefault()
-    setLoading(true)
     setError(null)
+    if (setupRequired) {
+      if (password.length < 8) {
+        setError('Password must be at least 8 characters long.')
+        return
+      }
+      if (password !== confirmPassword) {
+        setError('Passwords do not match.')
+        return
+      }
+    }
+
+    setLoading(true)
     try {
-      const form = new URLSearchParams()
-      form.set('username', username)
-      form.set('password', password)
-      const data = await api.post<{ access_token: string }>('/auth/token', form)
-      onLogin(data.access_token)
+      if (setupRequired) {
+        await api.post('/auth/setup', {
+          password,
+          confirm_password: confirmPassword,
+        })
+      } else {
+        const form = new URLSearchParams()
+        form.set('username', username)
+        form.set('password', password)
+        await api.post('/auth/token', form)
+      }
+      onLogin()
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Login failed')
+      setError(err instanceof Error ? err.message : setupRequired ? 'Setup failed' : 'Login failed')
     } finally {
       setLoading(false)
     }
@@ -38,7 +58,9 @@ export default function Login({ onLogin }: Props) {
             <ShieldCheck size={40} className="text-accent" />
           </div>
           <h1 className="text-2xl font-bold text-white">Vulnivity</h1>
-          <p className="text-sm text-gray-500 mt-1">Sign in to continue</p>
+          <p className="text-sm text-gray-500 mt-1">
+            {setupRequired ? 'First-time setup: create an admin password' : 'Sign in to continue'}
+          </p>
           <div className="mt-2"><ApplicationHealth /></div>
         </div>
 
@@ -47,27 +69,47 @@ export default function Login({ onLogin }: Props) {
             <label className="label">Username</label>
             <input
               className="input"
-              value={username}
+              value={setupRequired ? 'admin' : username}
               onChange={e => setUsername(e.target.value)}
+              readOnly={setupRequired}
               autoComplete="username"
             />
           </div>
           <div>
-            <label className="label">Password</label>
+            <label className="label">{setupRequired ? 'Create Admin Password' : 'Password'}</label>
             <input
               className="input"
               type="password"
               value={password}
               onChange={e => setPassword(e.target.value)}
-              autoComplete="current-password"
-              placeholder="Default: vulnivity"
+              autoComplete={setupRequired ? 'new-password' : 'current-password'}
+              placeholder={setupRequired ? 'Minimum 8 characters' : 'Enter password'}
+              minLength={setupRequired ? 8 : undefined}
+              required
             />
           </div>
+          {setupRequired && (
+            <div>
+              <label className="label">Confirm Password</label>
+              <input
+                className="input"
+                type="password"
+                value={confirmPassword}
+                onChange={e => setConfirmPassword(e.target.value)}
+                autoComplete="new-password"
+                placeholder="Re-enter admin password"
+                minLength={8}
+                required
+              />
+            </div>
+          )}
           {error && (
-            <p className="text-sm text-red-400">{error}</p>
+            <p role="alert" className="text-sm text-red-400">{error}</p>
           )}
           <button type="submit" className="btn-primary w-full" disabled={loading}>
-            {loading ? 'Signing in…' : 'Sign in'}
+            {loading
+              ? (setupRequired ? 'Creating password…' : 'Signing in…')
+              : (setupRequired ? 'Create Password & Sign In' : 'Sign in')}
           </button>
         </form>
         <p className="text-xs text-gray-600 text-center mt-4">

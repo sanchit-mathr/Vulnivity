@@ -159,6 +159,8 @@ class AssessmentOrchestrator:
 
     async def run(self) -> None:
         """Entry point called by the job manager as a background task."""
+        from backend.core.rate_limiter import get_scan_limiter_registry
+
         async with self._db_factory() as db:
             try:
                 await self._execute(db)
@@ -170,6 +172,8 @@ class AssessmentOrchestrator:
                                       f"Execution interrupted ({type(exc).__name__})")
                 await db.commit()
                 raise
+            finally:
+                await get_scan_limiter_registry().release(self._assessment_id)
 
     async def _terminate(self, db, canceled, reason):
         status = JobStatus.CANCELED if canceled else JobStatus.FAILED
@@ -758,6 +762,11 @@ class AssessmentOrchestrator:
         katana_timeout = int(katana_timeout_raw) if katana_timeout_raw and int(katana_timeout_raw) > 0 else None
         is_passive = profile_cfg.get("profile_key") == "passive"
 
+        job.configuration_snapshot = {
+            **(job.configuration_snapshot or {}),
+            "scanner_records": [],
+        }
+        started_map = datetime.now(UTC)
         endpoints, warn = await map_endpoints(
             assessment.target_url,
             scope_mgr,
@@ -772,6 +781,17 @@ class AssessmentOrchestrator:
             events.gaps.append("Mapping warning")
             await events.log("mapping_warning", warn, EventSeverity.WARNING)
 
+        katana_count = sum(1 for ep in endpoints if getattr(ep, "discovery_source", None) == "katana")
+        native_count = len(endpoints) - katana_count
+        if katana_count > 0:
+            _operation(job, "katana", "returned", started=started_map, count=katana_count, exit_code=0)
+        elif warn and "katana not installed" in warn.lower():
+            _operation(job, "katana", "unavailable", reason=warn)
+        elif warn and "katana" in warn.lower():
+            _operation(job, "katana", "failed", started=started_map, reason=warn)
+        if native_count > 0 or not warn:
+            _operation(job, "native_mapper", "returned", started=started_map, count=native_count, exit_code=0)
+
         persisted = 0
         for ep in endpoints:
             result = await persist_endpoint(db, self._assessment_id, ep)
@@ -779,6 +799,7 @@ class AssessmentOrchestrator:
                 persisted += 1
 
         job.configuration_snapshot = {
+            **(job.configuration_snapshot or {}),
             "endpoints_discovered": len(endpoints),
             "endpoints_persisted": persisted,
             "crawl_depth": depth,
@@ -996,7 +1017,17 @@ class AssessmentOrchestrator:
             )
         else:
             zap_mode = "active" if profile_cfg.get("zap_active") else "passive"
-            await events.log("zap_start", f"Starting ZAP {zap_mode} scan against {target}")
+            zap_cfg = get_tool_config("zap")
+            raw_zap_timeout = zap_cfg.get("timeout_seconds")
+            zap_budget = int(raw_zap_timeout) if raw_zap_timeout and int(raw_zap_timeout) > 0 else 1200
+            max_dur = (self._effective_config or {}).get("max_scan_duration")
+            if max_dur and int(max_dur) > 0:
+                zap_budget = min(zap_budget, max(1, int(max_dur) - 60) if int(max_dur) > 60 else int(max_dur))
+
+            await events.log(
+                "zap_start",
+                f"Starting ZAP {zap_mode} scan against {target} (runtime budget {zap_budget}s)",
+            )
             started = datetime.now(UTC)
             raw_alerts: list[dict] = []
             try:
@@ -1006,15 +1037,36 @@ class AssessmentOrchestrator:
                     await asyncio.to_thread(zap.ensure_running)
                 else:
                     await asyncio.to_thread(zap.start_daemon)
+                if hasattr(zap, "set_runtime_budget"):
+                    zap.set_runtime_budget(zap_budget)
                 raw_alerts = await asyncio.to_thread(zap.run_passive_scan, target)
-                if profile_cfg.get("zap_active") and hasattr(zap, "configure_context") and hasattr(zap, "run_active_scan"):
+                if (
+                    profile_cfg.get("zap_active")
+                    and not getattr(zap, "runtime_timed_out", False)
+                    and hasattr(zap, "configure_context")
+                    and hasattr(zap, "run_active_scan")
+                ):
                     ctx_id = await asyncio.to_thread(zap.configure_context, target)
                     raw_alerts = await asyncio.to_thread(zap.run_active_scan, target, ctx_id)
             except (Exception, asyncio.CancelledError) as exc:
                 await _record_exception(job, events, "zap", started, exc)
             else:
-                _operation(job, "zap", "returned", started=started, count=len(raw_alerts))
-                await events.log("zap_returned", "Adapter returned data", result_count=len(raw_alerts))
+                if getattr(zap, "runtime_timed_out", False):
+                    warn_msg = (
+                        f"ZAP did not finish within its {zap_budget}s runtime limit "
+                        f"({getattr(zap, 'timed_out_stage', None) or 'scan'}); saved {len(raw_alerts)} "
+                        "finding(s), and additional issues might have been found if runtime were longer."
+                    )
+                    _operation(job, "zap", "returned", started=started, count=len(raw_alerts), reason=warn_msg)
+                    await events.log(
+                        "zap_partial_timeout",
+                        warn_msg,
+                        EventSeverity.WARNING,
+                        result_count=len(raw_alerts),
+                    )
+                else:
+                    _operation(job, "zap", "returned", started=started, count=len(raw_alerts))
+                    await events.log("zap_returned", "Adapter returned data", result_count=len(raw_alerts))
             finally:
                 if hasattr(zap, "stop_daemon"):
                     await asyncio.to_thread(zap.stop_daemon)

@@ -169,3 +169,88 @@ asyncio.run(run())
     assert "Database initialized" in log and "Vulnivity shutting down" in log
     assert "assessment=local-log-check" in log and "event=local_check" in log
     assert "count=0" in log and "PRIVATE_TEST_DATA" not in log
+
+
+@pytest.mark.asyncio
+async def test_zap_runtime_and_connectivity_states_and_endpoints(client, monkeypatch, tmp_path):
+    from typing import Any, cast
+
+    import requests as req_lib
+    from httpx import ASGITransport, AsyncClient
+
+    from backend.integrations import zap_adapter
+    from backend.main import app
+
+    directory = tmp_path / "ZAP"
+    directory.mkdir()
+    launcher = directory / "ZAP.exe"
+    launcher.write_bytes(b"metadata test only")
+    (directory / "zap-2.17.1.jar").touch()
+
+    monkeypatch.setattr(settings, "app_port", 8000)
+    monkeypatch.setattr(settings, "ZAP_PORT", 8090)
+    monkeypatch.setattr(settings, "zap_executable", str(launcher))
+    monkeypatch.setattr(settings, "ZAP_API_KEY", "PRIVATE_MARKER")
+
+    adapter = ZapAdapter()
+    monkeypatch.setattr(
+        adapter,
+        "_resolve_java",
+        lambda _dir=None: ("C:/Java/bin/java.exe", 'openjdk version "17.0.21"', 17, None),
+    )
+
+    # 1. Daemon not running (runtime ready, connectivity daemon_not_running)
+    monkeypatch.setattr(
+        zap_adapter.requests,
+        "get",
+        lambda *a, **k: (_ for _ in ()).throw(req_lib.ConnectionError("refused")),
+    )
+    not_running = adapter.runtime_and_connectivity_status()
+    assert not_running["available"] is False
+    assert not_running["readiness"]["runtime"] == "ready"
+    assert not_running["readiness"]["connectivity"] == "daemon_not_running"
+    assert not_running["readiness"]["assessment"] == "unverified"
+    assert "PRIVATE_MARKER" not in str(not_running)
+
+    # 2. Connected (200 JSON)
+    class _OkResp:
+        status_code = 200
+
+        def json(self):
+            return {"version": "2.17.1"}
+
+    monkeypatch.setattr(zap_adapter.requests, "get", lambda *a, **k: _OkResp())
+    connected = adapter.runtime_and_connectivity_status()
+    assert connected["available"] is True
+    assert connected["readiness"]["runtime"] == "ready"
+    assert connected["readiness"]["connectivity"] == "connected"
+    assert connected["readiness"]["daemon_running"] is True
+    assert connected["version"] == "2.17.1"
+
+    # 3. API key rejected (403)
+    class _AuthFailResp:
+        status_code = 403
+
+    monkeypatch.setattr(zap_adapter.requests, "get", lambda *a, **k: _AuthFailResp())
+    auth_fail = adapter.runtime_and_connectivity_status()
+    assert auth_fail["available"] is False
+    assert auth_fail["readiness"]["connectivity"] == "auth_failed"
+    assert auth_fail["error_code"] == "ZAP-AUTH-001"
+    assert "PRIVATE_MARKER" not in str(auth_fail)
+
+    # 4. API endpoints via isolated HTTP client
+    from backend.core import tool_manager
+
+    monkeypatch.setattr(tool_manager._ADAPTER_MAP["zap"], "_resolve_java", adapter._resolve_java)
+    async with AsyncClient(
+        transport=ASGITransport(app=cast(Any, app), client=("127.0.0.3", 50001)),
+        base_url="http://test",
+    ) as isolated_client:
+        resp = await isolated_client.post("/api/v1/tools/zap/check")
+        assert resp.status_code == 200
+        assert resp.json()["tool"]["readiness"]["connectivity"] == "auth_failed"
+        assert "PRIVATE_MARKER" not in resp.text
+
+        monkeypatch.setattr(settings, "ZAP_PORT", 8000)
+        conflict_resp = await isolated_client.post("/api/v1/tools/zap/start")
+        assert conflict_resp.status_code == 400

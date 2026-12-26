@@ -52,6 +52,19 @@ class ZapAdapter(BaseScannerAdapter):
         self._zap_process: subprocess.Popen | None = None
         self._started_by_us: bool = False
         self._cancel_check: Callable[[], bool] | None = None
+        self._runtime_deadline: float | None = None
+        self.runtime_timed_out: bool = False
+        self.timed_out_stage: str | None = None
+
+    def set_runtime_budget(self, seconds: int | None) -> None:
+        """Set a shared monotonic runtime budget (seconds) across scan stages."""
+        self.runtime_timed_out = False
+        self.timed_out_stage = None
+        self._runtime_deadline = (
+            time.monotonic() + int(seconds)
+            if seconds is not None and int(seconds) > 0
+            else None
+        )
 
     # ------------------------------------------------------------------
     # Properties resolved from config
@@ -268,6 +281,169 @@ class ZapAdapter(BaseScannerAdapter):
             code, reason = None, None
         return dict(inventory, error_code=code, error=reason)
 
+    def _find_java_executable(self, zap_dir: Path | None = None) -> str | None:
+        """Return java executable path from PATH or bundled ZAP JRE directories."""
+        import shutil
+
+        which_java = shutil.which("java")
+        if which_java:
+            return which_java
+        if zap_dir is not None:
+            java_bin = "java.exe" if os.name == "nt" else "java"
+            for rel in (Path(".install4j") / "jre" / "bin" / java_bin, Path("jre") / "bin" / java_bin):
+                bundled = zap_dir / rel
+                if bundled.is_file():
+                    return str(bundled)
+        return None
+
+    def _resolve_java(self, zap_dir: Path | None = None) -> tuple[str | None, str | None, int | None, str | None]:
+        """Find Java runtime on PATH or ZAP install folder and return (path, version_line, major, error)."""
+        java_path = self._find_java_executable(zap_dir)
+        if not java_path:
+            return None, None, None, "Java runtime (JRE/JDK 17+) not found in PATH or ZAP install directory."
+        try:
+            proc = subprocess.run(
+                [java_path, "-version"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                timeout=5,
+            )
+        except Exception as exc:
+            return java_path, None, None, f"Failed to execute Java runtime ({type(exc).__name__})."
+
+        output = ((proc.stderr or "") + "\n" + (proc.stdout or "")).strip()
+        first_line = next((line.strip() for line in output.splitlines() if line.strip()), "")
+        if proc.returncode != 0:
+            return java_path, first_line or None, None, f"Java exited with status {proc.returncode}."
+
+        major: int | None = None
+        m = re.search(r'"(\d+)(?:\.(\d+))?', first_line)
+        if m:
+            first_num = int(m.group(1))
+            second_num = int(m.group(2)) if m.group(2) else 0
+            major = second_num if first_num == 1 else first_num
+        return java_path, first_line or "Java detected", major, None
+
+    def runtime_and_connectivity_status(self) -> dict[str, Any]:
+        """Explicit on-demand check of ZAP Java runtime and local REST API connectivity."""
+        from backend.core.finding_normalizer import _sanitize_text
+
+        inventory = self.inventory_diagnostic()
+        installation = inventory["installation"]
+        exe = inventory["executable"]
+        version = inventory["version"]
+        endpoint_error = inventory["endpoint_error"]
+        error_code = inventory["error_code"]
+        error = inventory["error"]
+
+        zap_dir = Path(exe).parent if exe else None
+        java_path, java_version, java_major, java_error = (
+            self._resolve_java(zap_dir) if installation == "installed" else (None, None, None, None)
+        )
+
+        if installation != "installed":
+            runtime = installation
+            runtime_error = error
+        elif java_path is None:
+            runtime = "missing_java"
+            runtime_error = java_error
+            error_code = error_code or "ZAP-RUNTIME-001"
+            error = error or java_error
+        elif java_error:
+            runtime = "runtime_error"
+            runtime_error = java_error
+            error_code = error_code or "ZAP-RUNTIME-002"
+            error = error or java_error
+        elif java_major is not None and java_major < 17:
+            runtime = "runtime_error"
+            runtime_error = f"Java {java_major} detected, but OWASP ZAP requires Java 17 or newer."
+            error_code = error_code or "ZAP-RUNTIME-003"
+            error = error or runtime_error
+        else:
+            runtime = "ready"
+            runtime_error = None
+
+        endpoint = "configuration_invalid" if endpoint_error else f"http://127.0.0.1:{self._api_port}"
+        daemon_running = False
+        if endpoint_error:
+            connectivity = "blocked"
+            error_code = "ZAP-CONFIG-001"
+            error = endpoint_error
+        else:
+            try:
+                resp = requests.get(
+                    f"{self._base_url}/JSON/core/view/version/",
+                    params={"apikey": self._api_key},
+                    timeout=3,
+                )
+                if resp.status_code == 200:
+                    try:
+                        payload = resp.json()
+                    except ValueError:
+                        payload = None
+                    if isinstance(payload, dict) and payload.get("version"):
+                        connectivity = "connected"
+                        daemon_running = True
+                        version = str(payload["version"])
+                    else:
+                        connectivity = "unexpected_response"
+                        error_code = error_code or "ZAP-CONN-001"
+                        error = error or "Port responded, but did not return a valid ZAP version response."
+                elif resp.status_code in (401, 403):
+                    connectivity = "auth_failed"
+                    daemon_running = True
+                    error_code = "ZAP-AUTH-001"
+                    error = "ZAP daemon is listening, but ZAP_API_KEY was rejected. Check ZAP_API_KEY in .env."
+                else:
+                    connectivity = "error"
+                    daemon_running = True
+                    error_code = "ZAP-CONN-002"
+                    error = f"ZAP REST API returned HTTP {resp.status_code}."
+            except requests.RequestException:
+                connectivity = "daemon_not_running"
+
+        safe_error = _sanitize_text(error) if error else None
+        safe_runtime_error = _sanitize_text(runtime_error) if runtime_error else None
+        managed_daemon = bool(self._started_by_us and self._zap_process and self._zap_process.poll() is None)
+        available = runtime == "ready" and connectivity == "connected"
+        notes = self.PLATFORM_NOTES
+        if runtime == "ready" and connectivity == "daemon_not_running":
+            notes = (
+                f"Runtime ready ({java_version}). ZAP daemon is not currently running on 127.0.0.1:{self._api_port}; "
+                "start it here or let an assessment launch it automatically."
+            )
+        elif available:
+            notes = f"Connected to ZAP on 127.0.0.1:{self._api_port}. Assessment functionality unverified until scanned."
+
+        return {
+            "name": "OWASP ZAP",
+            "executable": exe or "zaproxy",
+            "available": available,
+            "version": version,
+            "error": safe_error,
+            "error_code": error_code,
+            "platform_notes": notes,
+            "readiness": {
+                "installation": installation,
+                "readable": inventory["readable"],
+                "executable": exe,
+                "version": version,
+                "endpoint": endpoint,
+                "endpoint_error": endpoint_error,
+                "runtime": runtime,
+                "java_executable": java_path,
+                "java_version": java_version,
+                "runtime_error": safe_runtime_error,
+                "connectivity": connectivity,
+                "daemon_running": daemon_running,
+                "managed_daemon": managed_daemon,
+                "assessment": "unverified",
+                "error_code": error_code,
+                "error": safe_error,
+            },
+        }
+
     def check_availability(self) -> ToolAvailability:
         """
         Check ZAP exe exists and optionally query version via REST API.
@@ -333,8 +509,6 @@ class ZapAdapter(BaseScannerAdapter):
         Raises RuntimeError if ZAP does not start within timeout seconds.
         No shell=True.
         """
-        import shutil
-
         conflict = self.endpoint_conflict()
         if conflict:
             raise RuntimeError(conflict)
@@ -351,7 +525,7 @@ class ZapAdapter(BaseScannerAdapter):
                 launch_path = sibling_bat
 
         zap_jars = sorted(launch_path.parent.glob("zap-*.jar"))
-        java_exe = shutil.which("java")
+        java_exe = self._find_java_executable(launch_path.parent)
         if zap_jars and java_exe:
             base_cmd = [java_exe, "-Xmx512m", "-jar", zap_jars[-1].name]
         else:
@@ -373,7 +547,8 @@ class ZapAdapter(BaseScannerAdapter):
         stdout_target: Any = subprocess.DEVNULL
         log_fh = None
         if cfg and getattr(cfg, "temp_dir", None):
-            zap_dir = Path(cfg.temp_dir) / "zap_daemon"
+            # Resolve to an absolute path because Popen runs with cwd=ZAP install dir
+            zap_dir = Path(cfg.temp_dir).resolve() / "zap_daemon"
             zap_dir.mkdir(parents=True, exist_ok=True)
             cmd.extend(["-dir", str(zap_dir)])
             try:
@@ -529,14 +704,15 @@ class ZapAdapter(BaseScannerAdapter):
         resp.raise_for_status()
         scan_id = str(resp.json().get("scan", "0"))
 
-        # Wait for spider to complete
+        # Wait for spider to complete (stops early as soon as 100%, or on runtime budget expiry)
         effective_cancel = cancel_check or self._cancel_check
         self._wait_for_spider(scan_id, timeout=spider_timeout, cancel_check=effective_cancel)
         if effective_cancel and effective_cancel():
             return []
 
-        # Wait for passive scan queue to drain
-        self._wait_for_passive_scan(timeout=passive_timeout, cancel_check=effective_cancel)
+        # Wait for passive scan queue to drain unless spider already exhausted the runtime budget
+        if not self.runtime_timed_out:
+            self._wait_for_passive_scan(timeout=passive_timeout, cancel_check=effective_cancel)
 
         return self.get_alerts(target_url)
 
@@ -552,6 +728,12 @@ class ZapAdapter(BaseScannerAdapter):
         Run ZAP active scan. Only call this when explicitly requested.
         Returns normalized alert dicts.
         """
+        if self._runtime_deadline is not None and time.monotonic() >= self._runtime_deadline:
+            self.runtime_timed_out = True
+            self.timed_out_stage = self.timed_out_stage or "Active scan"
+            logger.warning("[zap] Skipping active scan — runtime budget already elapsed")
+            return self.get_alerts(target_url)
+
         if timeout is None:
             try:
                 from backend.core.tool_config_loader import get_tool_config
@@ -639,20 +821,26 @@ class ZapAdapter(BaseScannerAdapter):
         cancel_check: Callable[[], bool] | None = None,
         stop_endpoint: str | None = None,
     ) -> None:
-        """Poll a ZAP status endpoint until complete, cancelled, or optional timeout."""
+        """Poll a ZAP status endpoint until complete, cancelled, or runtime budget elapsed."""
         effective_cancel = cancel_check or self._cancel_check
-        deadline = time.time() + timeout if (timeout is not None and timeout > 0) else None
-        while deadline is None or time.time() < deadline:
+        arg_deadline = time.monotonic() + timeout if (timeout is not None and timeout > 0) else None
+        deadlines = [d for d in (arg_deadline, self._runtime_deadline) if d is not None]
+        deadline = min(deadlines) if deadlines else None
+
+        def _stop_remote(reason: str) -> None:
+            if stop_endpoint:
+                try:
+                    requests.get(
+                        f"{self._base_url}{stop_endpoint}",
+                        params=params,
+                        timeout=5,
+                    )
+                except Exception as exc:
+                    logger.debug("[zap] %s stop endpoint failed: %s", reason, exc)
+
+        while deadline is None or time.monotonic() < deadline:
             if effective_cancel and effective_cancel():
-                if stop_endpoint:
-                    try:
-                        requests.get(
-                            f"{self._base_url}{stop_endpoint}",
-                            params=params,
-                            timeout=5,
-                        )
-                    except Exception as exc:
-                        logger.debug("[zap] Cancel stop endpoint failed: %s", exc)
+                _stop_remote("Cancel")
                 logger.info("[zap] %s cancelled", label)
                 return
             resp = requests.get(
@@ -663,7 +851,11 @@ class ZapAdapter(BaseScannerAdapter):
             if resp.ok and is_done(resp.json()):
                 return
             time.sleep(poll_interval)
-        logger.warning("[zap] %s did not complete within %ds", label, timeout)
+
+        _stop_remote("Timeout")
+        self.runtime_timed_out = True
+        self.timed_out_stage = label
+        logger.warning("[zap] %s reached runtime budget; stopping scan and preserving discovered alerts", label)
 
     def _wait_for_spider(
         self,

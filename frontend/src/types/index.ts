@@ -146,8 +146,15 @@ export interface ToolStatus {
     installation: 'not_installed' | 'installed' | 'configuration_invalid'
     error_code?: string | null
     readable: boolean
+    endpoint?: string
+    endpoint_error?: string | null
     runtime: string
+    java_executable?: string | null
+    java_version?: string | null
+    runtime_error?: string | null
     connectivity: string
+    daemon_running?: boolean
+    managed_daemon?: boolean
     assessment: string
   }
   name: string
@@ -169,4 +176,17 @@ export interface PaginatedResponse<T> {
   total: number
   skip: number
   limit: number
+}
+
+export interface AuthSessionInfo {
+  session_id: string
+  issued_at: string
+  expires_at: string
+}
+
+export interface AuthStatus {
+  setup_required: boolean
+  authenticated: boolean
+  username: string | null
+  session: AuthSessionInfo | null
 }

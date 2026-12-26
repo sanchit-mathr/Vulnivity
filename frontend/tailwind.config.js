@@ -8,17 +8,17 @@ export default {
   theme: {
     extend: {
       colors: {
-        // Vulnivity brand palette
+        // Vulnivity brand palette (CSS variables switch between dark and light themes)
         surface: {
-          900: "#0d1117",
-          800: "#161b22",
-          700: "#21262d",
-          600: "#30363d",
-          500: "#484f58",
+          900: "rgb(var(--surface-900) / <alpha-value>)",
+          800: "rgb(var(--surface-800) / <alpha-value>)",
+          700: "rgb(var(--surface-700) / <alpha-value>)",
+          600: "rgb(var(--surface-600) / <alpha-value>)",
+          500: "rgb(var(--surface-500) / <alpha-value>)",
         },
         accent: {
-          DEFAULT: "#58a6ff",
-          hover: "#79b8ff",
+          DEFAULT: "rgb(var(--accent) / <alpha-value>)",
+          hover: "rgb(var(--accent-hover) / <alpha-value>)",
         },
         severity: {
           critical: "#ff4444",

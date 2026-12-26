@@ -1,12 +1,14 @@
 """Tool availability status endpoint."""
 
+import asyncio
 import logging
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
-from backend.core.tool_manager import ToolManager
+from backend.core.event_manager import public_message
+from backend.core.tool_manager import ToolManager, get_zap_adapter
 from backend.database.database import get_db
 
 logger = logging.getLogger("Vulnivity.api.tools")
@@ -22,9 +24,41 @@ class NucleiTemplatePrefs(BaseModel):
 
 
 @router.get("/tools/status")
-async def get_tool_status() -> dict:
+async def get_tool_status(refresh: bool = False) -> dict:
     """Return availability status for all configured security tools."""
-    return {"tools": await _tool_manager.check_all_tools()}
+    return {"tools": await _tool_manager.check_all_tools(refresh=refresh)}
+
+
+@router.post("/tools/zap/check")
+async def check_zap_runtime_and_connectivity() -> dict[str, Any]:
+    """Explicitly check OWASP ZAP Java runtime and REST API connectivity."""
+    adapter = get_zap_adapter()
+    status = await asyncio.to_thread(adapter.runtime_and_connectivity_status)
+    return {"tool": status}
+
+
+@router.post("/tools/zap/start")
+async def start_zap_daemon() -> dict[str, Any]:
+    """Explicitly launch OWASP ZAP daemon on localhost and return verified status."""
+    adapter = get_zap_adapter()
+    conflict = adapter.endpoint_conflict()
+    if conflict:
+        raise HTTPException(400, detail=conflict)
+    try:
+        await asyncio.to_thread(adapter.ensure_running)
+    except (RuntimeError, OSError) as exc:
+        raise HTTPException(503, detail=public_message(str(exc))) from exc
+    status = await asyncio.to_thread(adapter.runtime_and_connectivity_status)
+    return {"tool": status}
+
+
+@router.post("/tools/zap/stop")
+async def stop_zap_daemon() -> dict[str, Any]:
+    """Stop a Vulnivity-managed OWASP ZAP daemon process if running."""
+    adapter = get_zap_adapter()
+    await asyncio.to_thread(adapter.stop_daemon)
+    status = await asyncio.to_thread(adapter.runtime_and_connectivity_status)
+    return {"tool": status}
 
 
 @router.get("/tools/nuclei/templates")

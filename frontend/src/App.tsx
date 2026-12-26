@@ -1,6 +1,7 @@
-import { useState, useEffect } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
 import Layout from './components/layout/Layout'
+import LoadingSpinner from './components/common/LoadingSpinner'
 import Dashboard from './pages/Dashboard'
 import Assessments from './pages/Assessments'
 import NewAssessment from './pages/NewAssessment'
@@ -14,30 +15,104 @@ import Tools from './pages/Tools'
 import Settings from './pages/Settings'
 import Login from './pages/Login'
 import AssessmentComparison from './pages/AssessmentComparison'
+import { api } from './services/api'
+import type { AuthStatus } from './types'
+import { applyTheme, getStoredTheme, normalizeTheme } from './theme'
 
-const TOKEN_KEY = 'vulnivity_token'
+const LEGACY_TOKEN_KEY = 'vulnivity_token'
 
 export default function App() {
-  const [token, setToken] = useState<string | null>(() => localStorage.getItem(TOKEN_KEY))
+  const [authLoading, setAuthLoading] = useState(true)
+  const [authStatus, setAuthStatus] = useState<AuthStatus>({
+    setup_required: false,
+    authenticated: false,
+    username: null,
+    session: null,
+  })
 
-  useEffect(() => {
-    const expire = () => setToken(null)
-    window.addEventListener('vulnivity-session-expired', expire)
-    return () => window.removeEventListener('vulnivity-session-expired', expire)
+  const refreshAuthStatus = useCallback(async () => {
+    try {
+      const status = await api.get<AuthStatus>('/auth/status')
+      setAuthStatus(status)
+    } catch {
+      setAuthStatus(prev => ({ ...prev, authenticated: false, session: null }))
+    } finally {
+      setAuthLoading(false)
+    }
   }, [])
 
-  function handleLogin(newToken: string) {
-    localStorage.setItem(TOKEN_KEY, newToken)
-    setToken(newToken)
+  useEffect(() => {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(LEGACY_TOKEN_KEY)
+    }
+    applyTheme(getStoredTheme())
+    void refreshAuthStatus()
+  }, [refreshAuthStatus])
+
+  useEffect(() => {
+    if (!authStatus.authenticated) return
+    let active = true
+    api
+      .get<Record<string, { value: string }>>('/settings')
+      .then((data) => {
+        if (active && data.app_theme) {
+          applyTheme(normalizeTheme(data.app_theme.value))
+        }
+      })
+      .catch(() => {
+        // Keep currently cached theme if settings cannot be fetched yet
+      })
+    return () => {
+      active = false
+    }
+  }, [authStatus.authenticated])
+
+  useEffect(() => {
+    const expire = () => {
+      setAuthStatus(prev => ({ ...prev, authenticated: false, session: null }))
+      void refreshAuthStatus()
+    }
+    const refresh = () => {
+      void refreshAuthStatus()
+    }
+    window.addEventListener('vulnivity-session-expired', expire)
+    window.addEventListener('vulnivity-auth-refresh', refresh)
+    return () => {
+      window.removeEventListener('vulnivity-session-expired', expire)
+      window.removeEventListener('vulnivity-auth-refresh', refresh)
+    }
+  }, [refreshAuthStatus])
+
+  async function handleLogout() {
+    try {
+      await api.post('/auth/logout')
+    } catch {
+      // Clear local UI state even if session already expired
+    }
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(LEGACY_TOKEN_KEY)
+    }
+    setAuthStatus(prev => ({ ...prev, authenticated: false, session: null }))
+    await refreshAuthStatus()
   }
 
-  function handleLogout() {
-    localStorage.removeItem(TOKEN_KEY)
-    setToken(null)
+  if (authLoading) {
+    return (
+      <div className="min-h-screen bg-surface-900 flex items-center justify-center">
+        <LoadingSpinner size={32} />
+      </div>
+    )
   }
 
-  if (!token) {
-    return <Login onLogin={handleLogin} />
+  if (!authStatus.authenticated) {
+    return (
+      <Login
+        setupRequired={authStatus.setup_required}
+        onLogin={() => {
+          void refreshAuthStatus()
+        }}
+      />
+    )
   }
 
   return (

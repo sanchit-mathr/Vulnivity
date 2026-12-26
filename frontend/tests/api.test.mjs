@@ -85,3 +85,19 @@ test('an empty Vite proxy error gives a local connection diagnostic', async t =>
   await assert.rejects(api.get('/health'), error =>
     error.code === 'CLIENT-PROXY' && error.detail.includes('start.ps1'))
 })
+
+
+test('mutating requests attach same-origin credentials and CSRF header from cookie', async t => {
+  const prevDoc = globalThis.document
+  globalThis.document = { cookie: 'vulnivity_csrf=csrf-abc-123' }
+  try {
+    globalThis.fetch = t.mock.fn(async (_url, init) => {
+      assert.equal(init.credentials, 'same-origin')
+      assert.equal(init.headers['X-CSRF-Token'], 'csrf-abc-123')
+      return Response.json({ status: 'ok' })
+    })
+    assert.deepEqual(await api.post('/auth/logout'), { status: 'ok' })
+  } finally {
+    globalThis.document = prevDoc
+  }
+})

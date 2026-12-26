@@ -9,12 +9,13 @@ import asyncio
 import json
 import logging
 from datetime import UTC, datetime
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
 from sqlalchemy import select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from backend.core.auth import require_auth
+from backend.core.auth import SESSION_COOKIE_NAME, require_auth_token
 from backend.core.event_manager import (
     job_error_code,
     mapping_summary,
@@ -169,12 +170,13 @@ async def progress_websocket(assessment_id: str, websocket: WebSocket) -> None:
     Closes automatically when the assessment reaches a terminal state.
     """
     await websocket.accept()
-    # Browser sockets cannot send an Authorization header. Authenticate
-    # the first frame before reading any records and reject expired sessions.
+    # Browser sockets use either the HttpOnly session cookie forwarded on upgrade
+    # or an explicit token sent in the first frame (API/test clients).
     try:
-        token = await asyncio.wait_for(websocket.receive_text(), timeout=5)
+        first_frame = await asyncio.wait_for(websocket.receive_text(), timeout=5)
+        token = first_frame or websocket.cookies.get(SESSION_COOKIE_NAME) or ""
         while True:
-            await require_auth(token)
+            await require_auth_token(token)
             async with AsyncSessionLocal() as db:
                 snapshot = await _build_progress(assessment_id, db)
 
@@ -215,10 +217,10 @@ async def progress_websocket(assessment_id: str, websocket: WebSocket) -> None:
 async def activity_history(
     assessment_id: str,
     db: AsyncSession = Depends(get_db),
-    severity: EventSeverity | None = None,
-    event_type: str | None = Query(None, min_length=1, max_length=100),
-    phase: str | None = Query(None, min_length=1, max_length=100),
-    tool: str | None = Query(None, min_length=1, max_length=100),
+    severity: Annotated[list[EventSeverity] | None, Query()] = None,
+    event_type: Annotated[list[str] | None, Query()] = None,
+    phase: Annotated[list[str] | None, Query()] = None,
+    tool: Annotated[list[str] | None, Query()] = None,
     finding_id: str | None = Query(None, min_length=1, max_length=36),
     before: str | None = Query(None, min_length=1, max_length=36),
     since: datetime | None = None,
@@ -233,10 +235,19 @@ async def activity_history(
     query = select(ActivityLog, ScanJob.module_name, event_tool).outerjoin(
         ScanJob, (ScanJob.id == ActivityLog.job_id) & (ScanJob.assessment_id == assessment_id)
     ).where(ActivityLog.assessment_id == assessment_id)
-    for column, value in ((ActivityLog.severity, severity), (ActivityLog.event_type, event_type),
-                          (ScanJob.module_name, phase), (event_tool, tool)):
-        if value is not None:
-            query = query.where(column == value)
+    filter_pairs: tuple[tuple[Any, Any], ...] = (
+        (ActivityLog.severity, severity),
+        (ActivityLog.event_type, event_type),
+        (ScanJob.module_name, phase),
+        (event_tool, tool),
+    )
+    for column, raw_values in filter_pairs:
+        if raw_values:
+            values = [raw_values] if isinstance(raw_values, str | EventSeverity) else raw_values
+            for value in values:
+                if isinstance(value, str) and not (1 <= len(value) <= 100):
+                    raise HTTPException(422, "Invalid activity filter value")
+            query = query.where(column == values[0] if len(values) == 1 else column.in_(values))
     if finding_id:
         query = query.where(ActivityLog.details["finding_id"].as_string() == finding_id)
 

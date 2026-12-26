@@ -11,7 +11,14 @@ from backend.config import settings as env_settings
 logger = logging.getLogger("Vulnivity.core.settings_service")
 
 # Keys considered sensitive — never logged, never returned in bulk reads
-_SENSITIVE_KEYS = frozenset({"secret_key", "nvd_api_key", "zap_api_key"})
+_SENSITIVE_KEYS = frozenset({
+    "secret_key",
+    "nvd_api_key",
+    "zap_api_key",
+    "admin_password",
+    "auth_token_version",
+    "auth_revoked_jtis",
+})
 
 # Mapping from AppSettings key → Settings attribute and type coercion
 _SETTING_MAP: dict[str, tuple[str, type]] = {
@@ -19,6 +26,8 @@ _SETTING_MAP: dict[str, tuple[str, type]] = {
     "request_rate_limit": ("request_rate_limit", int),
     "max_concurrent_jobs": ("max_concurrent_jobs", int),
     "max_scan_duration": ("max_scan_duration_seconds", int),
+    "log_retention_days": ("log_retention_days", int),
+    "evidence_retention_days": ("evidence_retention_days", int),
 }
 
 
@@ -40,6 +49,10 @@ async def get_effective_settings(db: AsyncSession) -> dict[str, Any]:
         "max_scan_duration_seconds": env_settings.max_scan_duration_seconds,
         "max_crawl_depth": env_settings.max_crawl_depth,
         "max_discovered_urls": env_settings.max_discovered_urls,
+        # Retention & intelligence defaults
+        "log_retention_days": 30,
+        "evidence_retention_days": 365,
+        "cve_auto_update": bool(env_settings.cisa_kev_auto_update),
         # Non-sensitive UI settings
         "app_theme": "dark",
         "report_organization": "",
@@ -66,9 +79,26 @@ async def get_effective_settings(db: AsyncSession) -> dict[str, Any]:
                     db_key, db_rows[db_key], exc,
                 )
 
+    # Boolean DB setting
+    if "cve_auto_update" in db_rows:
+        raw_bool = str(db_rows["cve_auto_update"]).strip().lower()
+        if raw_bool in {"true", "false"}:
+            effective["cve_auto_update"] = raw_bool == "true"
+        else:
+            logger.warning(
+                "Invalid DB setting 'cve_auto_update'='%s' — using default",
+                db_rows["cve_auto_update"],
+            )
+
     # Pass through remaining DB-only keys
     for k, v in db_rows.items():
-        if k in {"report_organization", "report_classification", "app_theme"}:
+        if k == "app_theme":
+            theme = str(v).strip().lower()
+            if theme in {"dark", "light"}:
+                effective[k] = theme
+            else:
+                logger.warning("Invalid DB setting 'app_theme'='%s' — using 'dark'", v)
+        elif k in {"report_organization", "report_classification"}:
             effective[k] = v
 
     return effective

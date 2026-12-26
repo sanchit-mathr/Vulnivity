@@ -3,6 +3,7 @@ Vulnivity FastAPI application entry point.
 Local application lifecycle and request diagnostics.
 """
 
+import asyncio
 import logging
 import time
 from collections.abc import AsyncGenerator
@@ -17,9 +18,10 @@ from sqlalchemy.exc import SQLAlchemyError
 from starlette.exceptions import HTTPException
 
 from backend.config import settings
+from backend.core.auth import _sync_revocation_state, ensure_persistent_signing_key
 from backend.core.event_manager import public_message
 from backend.core.job_manager import get_job_manager
-from backend.core.logging_config import configure_logging, request_id
+from backend.core.logging_config import cleanup_old_logs, configure_logging, request_id
 from backend.core.rate_limiter import RateLimitMiddleware
 from backend.database.database import AsyncSessionLocal, engine, init_db
 
@@ -30,6 +32,7 @@ logger = logging.getLogger("Vulnivity.main")
 async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     # --- Startup ---
     settings.ensure_directories()
+    ensure_persistent_signing_key()
     configure_logging(
         log_level=settings.log_level,
         logs_dir=settings.logs_dir,
@@ -44,24 +47,78 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
         raise
     logger.info("Database initialized")
 
-    # Recover stale jobs from any previous unclean shutdown
+    # Recover stale jobs and hydrate auth revocation state
     from backend.core.recovery import recover_stale_jobs
     try:
         async with AsyncSessionLocal() as session:
             recovered = await recover_stale_jobs(session)
+            await _sync_revocation_state(session)
     except Exception as exc:
         logger.error("code=STARTUP-RECOVERY exception=%s", type(exc).__name__)
         raise
     if recovered:
         logger.warning("Recovered %d stale job(s) from previous session", recovered)
 
+    # Apply effective retention policies and optional CVE auto-update on startup
+    cve_task: asyncio.Task[None] | None = None
+    try:
+        from sqlalchemy import select
+
+        from backend.core.evidence_manager import cleanup_old_evidence
+        from backend.core.settings_service import get_effective_settings
+        from backend.database.models import Evidence
+
+        async with AsyncSessionLocal() as session:
+            effective = await get_effective_settings(session)
+            log_days = int(effective.get("log_retention_days", 30))
+            ev_days = int(effective.get("evidence_retention_days", 365))
+            cve_auto = bool(effective.get("cve_auto_update", False))
+
+            cleanup_old_logs(settings.logs_dir, log_days)
+            removed_rel = cleanup_old_evidence(settings.evidence_dir, ev_days)
+            if removed_rel:
+                removed_set = set(removed_rel)
+                ev_rows = (await session.execute(select(Evidence).where(Evidence.file_path.is_not(None)))).scalars().all()
+                for row in ev_rows:
+                    if row.file_path and row.file_path.replace("\\", "/") in removed_set:
+                        row.file_path = None
+                await session.commit()
+
+        if cve_auto:
+            async def _auto_update_kev() -> None:
+                try:
+                    from backend.modules.cve_intelligence.cisa_kev_client import update_kev_catalog
+                    count, source = await update_kev_catalog()
+                    logger.info("Startup CVE auto-update finished: %d entries (%s)", count, source)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    logger.warning("Startup CVE auto-update skipped: %s", type(exc).__name__)
+
+            cve_task = asyncio.create_task(_auto_update_kev(), name="startup-cve-auto-update")
+    except Exception as exc:
+        logger.warning("Startup settings maintenance skipped: %s", type(exc).__name__)
+
     try:
         yield
     finally:
+        if cve_task is not None and not cve_task.done():
+            cve_task.cancel()
+            try:
+                await cve_task
+            except asyncio.CancelledError:
+                pass
+            except Exception as exc:
+                logger.debug("Startup CVE auto-update cleanup skipped: %s", type(exc).__name__)
         logger.info("Shutting down - canceling running jobs")
         try:
             await get_job_manager().cancel_all()
         finally:
+            try:
+                from backend.core.tool_manager import get_zap_adapter
+                get_zap_adapter().stop_daemon()
+            except Exception as exc:
+                logger.debug("ZAP daemon cleanup skipped: %s", type(exc).__name__)
             await engine.dispose()
         logger.info("Vulnivity shutting down")
 
@@ -187,6 +244,8 @@ def create_app() -> FastAPI:
                 level = logging.ERROR
             elif status >= 400:
                 level = logging.WARNING
+            elif route == "/api/v1/health" and status == 200 and not response.headers.get("X-Error-Code"):
+                level = logging.DEBUG
             logger.log(level, "method=%s route=%s status=%d code=%s duration_ms=%.1f",
                        request.method, route, status, response.headers.get("X-Error-Code", "-"),
                        (time.monotonic() - started) * 1000)

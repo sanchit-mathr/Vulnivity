@@ -504,3 +504,150 @@ class TestUnlimitedScanDurations:
             assert get_profile_config(profile)["max_duration_seconds"] == 0
         for tool in ("nmap", "subfinder", "httpx", "katana", "nuclei", "zap", "testssl"):
             assert get_tool_config(tool)["timeout_seconds"] == 0
+
+
+class TestZapRuntimeBudgetAndMappingRecords:
+
+    def test_zap_start_daemon_resolves_relative_temp_dir(self, tmp_path, monkeypatch):
+        from pathlib import Path
+
+        from backend.integrations.zap_adapter import ZapAdapter
+
+        monkeypatch.setattr(settings, "app_port", 8080)
+        monkeypatch.setattr(settings, "ZAP_PORT", 8090)
+        monkeypatch.setattr(settings, "temp_dir", Path("data/temporary"))
+        zap_dir = tmp_path / "Zed Attack Proxy"
+        zap_dir.mkdir()
+        bat = zap_dir / "zap.bat"
+        bat.write_text("bat")
+        adapter = ZapAdapter(executable_override=str(bat))
+        fake_proc = MagicMock(poll=MagicMock(return_value=None), pid=12345)
+
+        with patch("backend.integrations.zap_adapter.subprocess.Popen", return_value=fake_proc) as popen_mock, \
+             patch.object(adapter, "connect", return_value=True):
+            adapter.start_daemon(timeout=5)
+
+        cmd = popen_mock.call_args.args[0]
+        dir_arg = cmd[cmd.index("-dir") + 1]
+        assert Path(dir_arg).is_absolute()
+
+    @pytest.mark.asyncio
+    async def test_zap_runtime_budget_warns_and_saves_partial_findings(self, db_session):
+        from unittest.mock import patch
+
+        from sqlalchemy import select
+
+        from backend.core.orchestrator import AssessmentOrchestrator
+        from backend.database.models import (
+            ActivityLog,
+            Assessment,
+            Environment,
+            Finding,
+            ScanJob,
+            ScanProfile,
+        )
+        from backend.integrations.zap_adapter import ZapAdapter
+
+        # Unit check on adapter budget expiry calling stop + keeping alerts
+        adapter = ZapAdapter()
+        clock = iter([100.0, 125.0, 125.0])
+        stop_resp = MagicMock(ok=True)
+        with patch("backend.integrations.zap_adapter.time.monotonic", side_effect=lambda: next(clock)), \
+             patch("backend.integrations.zap_adapter.requests.get", return_value=stop_resp) as get_mock:
+            adapter.set_runtime_budget(20)
+            adapter._wait_for_active_scan("42")
+        assert adapter.runtime_timed_out is True
+        assert "/JSON/ascan/action/stop/" in get_mock.call_args[0][0]
+
+        # Orchestrator saves partial ZAP findings + logs warning without failing Phase 6
+        assessment = Assessment(
+            assessment_code="VAPT-ZAP-PARTIAL",
+            name="ZAP Partial Timeout",
+            organization="Test Org",
+            target_url="http://example.com",
+            environment=Environment.STAGING,
+            scan_profile=ScanProfile.PASSIVE,
+            authorization_confirmed=True,
+        )
+        db_session.add(assessment)
+        await db_session.flush()
+        job = ScanJob(assessment_id=assessment.id, module_name="vulnerability_assessment")
+        db_session.add(job)
+        await db_session.flush()
+
+        orch = AssessmentOrchestrator(assessment.id, MagicMock())
+        events = MagicMock()
+        events.log = AsyncMock()
+        events.gaps = []
+        partial_alert = [{
+            "alert_name": "X-Content-Type-Options Header Missing",
+            "risk": "Low",
+            "confidence": "Medium",
+            "url": "http://example.com/",
+            "cwe_id": "693",
+        }]
+        zap_avail = ToolAvailability(available=True, executable_path="zap.bat")
+        unavailable = ToolAvailability(available=False, error="not installed")
+
+        def run_partial(self_adapter, _target):
+            self_adapter.runtime_timed_out = True
+            self_adapter.timed_out_stage = "Spider scan 1"
+            return partial_alert
+
+        with patch("backend.integrations.zap_adapter.ZapAdapter.check_availability", return_value=zap_avail), \
+             patch("backend.integrations.zap_adapter.ZapAdapter.ensure_running"), \
+             patch("backend.integrations.zap_adapter.ZapAdapter.stop_daemon"), \
+             patch("backend.integrations.zap_adapter.ZapAdapter.run_passive_scan", new=run_partial), \
+             patch("backend.integrations.nuclei_adapter.NucleiAdapter.check_availability", return_value=unavailable), \
+             patch("backend.integrations.testssl_adapter.TestSSLAdapter.check_availability", return_value=unavailable):
+            await orch._phase_vulnerability_assessment(db_session, job, assessment, [], events)
+
+        saved_findings = (await db_session.scalars(select(Finding).where(Finding.assessment_id == assessment.id))).all()
+        assert len(saved_findings) == 1
+        assert saved_findings[0].discovered_by == "zap"
+        zap_rec = next(r for r in job.configuration_snapshot["scanner_records"] if r["scanner"] == "zap")
+        assert zap_rec["state"] == "returned"
+        warn_calls = [c for c in events.log.call_args_list if c.args and c.args[0] == "zap_partial_timeout"]
+        assert len(warn_calls) == 1
+        assert "runtime limit" in warn_calls[0].args[1]
+        _ = ActivityLog
+
+    @pytest.mark.asyncio
+    async def test_endpoint_mapping_records_per_source_outcomes(self, db_session):
+        from backend.core.event_manager import mapping_summary
+        from backend.core.orchestrator import AssessmentOrchestrator
+        from backend.database.models import Assessment, Environment, ScanJob, ScanProfile
+        from backend.modules.mapping.endpoint_mapper import DiscoveredEndpoint
+
+        assessment = Assessment(
+            assessment_code="VAPT-MAP-REC",
+            name="Mapping Records",
+            organization="Test Org",
+            target_url="https://example.com",
+            environment=Environment.STAGING,
+            scan_profile=ScanProfile.STANDARD,
+            authorization_confirmed=True,
+        )
+        db_session.add(assessment)
+        await db_session.flush()
+        job = ScanJob(assessment_id=assessment.id, module_name="endpoint_mapping")
+        db_session.add(job)
+        await db_session.flush()
+
+        fake_eps = [
+            DiscoveredEndpoint("https://example.com/a", "/a", "GET", 200, None, {}, "katana"),
+            DiscoveredEndpoint("https://example.com/b", "/b", "GET", 200, None, {}, "html_link"),
+        ]
+        orch = AssessmentOrchestrator(assessment.id, MagicMock())
+        events = MagicMock()
+        events.log = AsyncMock()
+        events.gaps = []
+
+        with patch("backend.modules.mapping.endpoint_mapper.map_endpoints", new_callable=AsyncMock, return_value=(fake_eps, None)):
+            await orch._phase_endpoint_mapping(db_session, job, assessment, [{"scope_type": "url", "scope_value": "https://example.com", "is_allowed": True}], events)
+
+        summary = mapping_summary(job.configuration_snapshot) or ""
+        assert "returned 2 endpoints and saved 2." in summary
+        assert "Individual source outcomes were not recorded." not in summary
+        scanners = {r["scanner"] for r in job.configuration_snapshot["scanner_records"]}
+        assert scanners == {"katana", "native_mapper"}
