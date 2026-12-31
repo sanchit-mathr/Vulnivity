@@ -167,25 +167,33 @@ def detect_from_nmap_service(nmap_asset: dict[str, Any]) -> list[TechnologyDetec
 def deduplicate(detections: list[TechnologyDetection]) -> list[TechnologyDetection]:
     """
     Merge detections of the same technology.
-    Keep the highest-confidence entry; collect all evidence strings.
+    Keep the highest-confidence entry; preserve known category and collect all evidence strings.
     """
+    from backend.core.attack_surface import normalize_technology_name
+
     merged: dict[str, TechnologyDetection] = {}
     conf_rank = {"high": 3, "medium": 2, "low": 1}
 
     for det in detections:
-        key = det.name.lower()
+        key = normalize_technology_name(det.name)
         if key not in merged:
             merged[key] = det
         else:
             existing = merged[key]
-            # Upgrade confidence
+            # Upgrade confidence without dropping previously captured metadata
             if conf_rank.get(det.confidence, 1) > conf_rank.get(existing.confidence, 1):
+                if not det.version and existing.version:
+                    det.version = existing.version
+                if (not det.category or det.category == "Unknown") and existing.category != "Unknown":
+                    det.category = existing.category
+                det.evidence = f"{existing.evidence} | {det.evidence}"
                 merged[key] = det
-            # Prefer version over None
-            if det.version and not existing.version:
-                merged[key].version = det.version
-            # Append evidence
-            merged[key].evidence += f" | {det.evidence}"
+            else:
+                if det.version and not existing.version:
+                    existing.version = det.version
+                if (not existing.category or existing.category == "Unknown") and det.category != "Unknown":
+                    existing.category = det.category
+                existing.evidence += f" | {det.evidence}"
 
     return list(merged.values())
 

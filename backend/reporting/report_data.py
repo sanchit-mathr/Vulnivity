@@ -273,22 +273,50 @@ async def build_report_data(
     assets_result = await db.execute(
         select(Asset).where(Asset.assessment_id == assessment_id).limit(200)
     )
-    assets = [{"type": a.asset_type, "value": a.asset_value, "source": a.discovery_source}
-              for a in assets_result.scalars().all()]
+    assets = [
+        {
+            "type": a.asset_type,
+            "value": a.asset_value,
+            "source": a.discovery_source,
+            "scope_status": a.scope_status,
+            "scan_status": a.scan_status,
+            "exposure_score": a.exposure_score,
+        }
+        for a in assets_result.scalars().all()
+    ]
 
     endpoints_result = await db.execute(
-        select(Endpoint).where(Endpoint.assessment_id == assessment_id).limit(500)
+        select(Endpoint)
+        .where(Endpoint.assessment_id == assessment_id)
+        .order_by(Endpoint.priority_score.desc(), Endpoint.discovered_at.asc())
+        .limit(500)
     )
-    endpoints = [{"url": e.url, "method": e.http_method, "status": e.status_code,
-                  "source": e.discovery_source}
-                 for e in endpoints_result.scalars().all()]
+    endpoints = [
+        {
+            "url": e.url,
+            "method": e.http_method,
+            "status": e.status_code,
+            "source": e.discovery_source,
+            "category": e.endpoint_category,
+            "priority_score": e.priority_score,
+            "priority_tier": e.priority_tier,
+        }
+        for e in endpoints_result.scalars().all()
+    ]
 
     tech_result = await db.execute(
         select(Technology).where(Technology.assessment_id == assessment_id)
     )
-    technologies = [{"name": t.technology_name, "version": t.version,
-                     "confidence": t.confidence, "source": t.detection_source}
-                    for t in tech_result.scalars().all()]
+    technologies = [
+        {
+            "name": t.technology_name,
+            "version": t.version,
+            "confidence": t.confidence,
+            "source": t.detection_source,
+            "category": t.category,
+        }
+        for t in tech_result.scalars().all()
+    ]
 
     # Scan jobs (phases) — query once and reuse
     jobs_result = await db.execute(

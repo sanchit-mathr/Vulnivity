@@ -59,6 +59,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
     if recovered:
         logger.warning("Recovered %d stale job(s) from previous session", recovered)
 
+    # Start 1-minute worker responsiveness watchdog
+    get_job_manager().start_watchdog(AsyncSessionLocal, interval_seconds=60.0)
+
     # Apply effective retention policies and optional CVE auto-update on startup
     cve_task: asyncio.Task[None] | None = None
     try:
@@ -110,8 +113,9 @@ async def lifespan(app: FastAPI) -> AsyncGenerator[None, None]:
                 pass
             except Exception as exc:
                 logger.debug("Startup CVE auto-update cleanup skipped: %s", type(exc).__name__)
-        logger.info("Shutting down - canceling running jobs")
+        logger.info("Shutting down - stopping watchdog and canceling running jobs")
         try:
+            await get_job_manager().stop_watchdog()
             await get_job_manager().cancel_all()
         finally:
             try:

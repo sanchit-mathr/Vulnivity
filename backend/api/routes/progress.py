@@ -1,7 +1,8 @@
 """
-Assessment progress endpoints.
+Assessment progress, worker liveness, and structured activity endpoints.
 
-GET  /assessments/{id}/progress  — JSON snapshot (for polling)
+GET  /assessments/{id}/progress  — JSON snapshot with live counts & liveness
+GET  /assessments/{id}/activity  — Paginated/searchable structured activity feed
 WS   /assessments/{id}/ws        — WebSocket stream (pushed every 2 s while running)
 """
 
@@ -12,7 +13,7 @@ from datetime import UTC, datetime
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, WebSocket, WebSocketDisconnect
-from sqlalchemy import select, tuple_
+from sqlalchemy import func, or_, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from backend.core.auth import SESSION_COOKIE_NAME, require_auth_token
@@ -28,9 +29,16 @@ from backend.database.models import (
     ActivityLog,
     Assessment,
     AssessmentStatus,
+    Asset,
+    CoverageEntry,
+    CoverageStatus,
+    Endpoint,
     EventSeverity,
+    Finding,
     JobStatus,
     ScanJob,
+    Technology,
+    ValidationStatus,
 )
 
 logger = logging.getLogger("Vulnivity.api.progress")
@@ -48,6 +56,156 @@ _PHASE_LABELS = [
     "Validation Review",
     "Assessment Completion",
 ]
+
+_DEBUG_EVENT_TYPES = frozenset({
+    "cancel_requested",
+    "phase_start_1",
+    "phase_start_2",
+    "phase_start_3",
+    "phase_start_4",
+    "phase_start_5",
+    "phase_start_6",
+    "phase_start_7",
+    "phase_start_8",
+    "phase_complete_1",
+    "phase_complete_2",
+    "phase_complete_3",
+    "phase_complete_4",
+    "phase_complete_5",
+    "phase_complete_6",
+    "phase_complete_7",
+    "phase_complete_8",
+})
+
+
+async def _collect_live_counts(
+    db: AsyncSession,
+    assessment_id: str,
+    jobs: list[ScanJob],
+) -> dict[str, Any]:
+    """Query live persisted counts so analysts can inspect results before completion."""
+    scope_rows = (
+        await db.execute(
+            select(Asset.scope_status, func.count(Asset.id))
+            .where(Asset.assessment_id == assessment_id)
+            .group_by(Asset.scope_status)
+        )
+    ).all()
+    scope_counts = {str(r[0]): int(r[1]) for r in scope_rows}
+    assets_total = sum(scope_counts.values())
+
+    tech_total = int(
+        (await db.execute(select(func.count(Technology.id)).where(Technology.assessment_id == assessment_id))).scalar_one()
+    )
+    ep_total = int(
+        (await db.execute(select(func.count(Endpoint.id)).where(Endpoint.assessment_id == assessment_id))).scalar_one()
+    )
+    ep_high_crit = int(
+        (
+            await db.execute(
+                select(func.count(Endpoint.id)).where(
+                    Endpoint.assessment_id == assessment_id,
+                    Endpoint.priority_tier.in_(["critical", "high"]),
+                )
+            )
+        ).scalar_one()
+    )
+
+    finding_sev_rows = (
+        await db.execute(
+            select(Finding.severity, func.count(Finding.id))
+            .where(Finding.assessment_id == assessment_id)
+            .group_by(Finding.severity)
+        )
+    ).all()
+    findings_by_severity = {getattr(r[0], "value", str(r[0])): int(r[1]) for r in finding_sev_rows}
+    findings_total = sum(findings_by_severity.values())
+
+    finding_val_rows = (
+        await db.execute(
+            select(Finding.validation_status, func.count(Finding.id))
+            .where(Finding.assessment_id == assessment_id)
+            .group_by(Finding.validation_status)
+        )
+    ).all()
+    by_validation = {getattr(r[0], "value", str(r[0])): int(r[1]) for r in finding_val_rows}
+
+    cov_rows = (
+        await db.execute(
+            select(CoverageEntry.coverage_status, func.count(CoverageEntry.id))
+            .where(CoverageEntry.assessment_id == assessment_id)
+            .group_by(CoverageEntry.coverage_status)
+        )
+    ).all()
+    by_cov = {getattr(r[0], "value", str(r[0])): int(r[1]) for r in cov_rows}
+
+    tech_job = next((j for j in reversed(jobs) if j.module_name == "technology_detection"), None)
+    tech_snap = (tech_job.configuration_snapshot or {}) if tech_job else {}
+    map_job = next((j for j in reversed(jobs) if j.module_name == "endpoint_mapping"), None)
+    map_snap = (map_job.configuration_snapshot or {}) if map_job else {}
+
+    # Latest persisted record timestamp across assets/tech/endpoints/findings
+    timestamps: list[datetime] = []
+    ts_pairs: tuple[tuple[Any, Any], ...] = (
+        (Asset, Asset.discovered_at),
+        (Technology, Technology.detected_at),
+        (Endpoint, Endpoint.discovered_at),
+        (Finding, Finding.created_at),
+    )
+    for model, col in ts_pairs:
+        ts = (await db.execute(select(func.max(col)).where(model.assessment_id == assessment_id))).scalar_one()
+        if ts is not None:
+            timestamps.append(ts if ts.tzinfo else ts.replace(tzinfo=UTC))
+    latest_result_at = max(timestamps).isoformat() if timestamps else None
+
+    return {
+        "assets_total": assets_total,
+        "assets_in_scope": scope_counts.get("in_scope", 0),
+        "assets_promoted": scope_counts.get("promoted", 0),
+        "assets_candidate": scope_counts.get("candidate", 0),
+        "technologies_total": tech_total,
+        "raw_tech_detections": tech_snap.get("detections_total"),
+        "tech_reconciliation": tech_snap.get("tech_reconciliation"),
+        "endpoints_total": ep_total,
+        "endpoints_critical_high": ep_high_crit,
+        "endpoint_source_breakdown": map_snap.get("source_breakdown"),
+        "findings_total": findings_total,
+        "findings_potential": by_validation.get(ValidationStatus.POTENTIAL.value, 0),
+        "findings_confirmed": by_validation.get(ValidationStatus.CONFIRMED.value, 0),
+        "findings_false_positive": by_validation.get(ValidationStatus.FALSE_POSITIVE.value, 0),
+        "findings_by_severity": findings_by_severity,
+        "coverage_total": sum(by_cov.values()),
+        "coverage_findings_detected": by_cov.get(CoverageStatus.FINDING_DETECTED.value, 0),
+        "coverage_not_assessed": by_cov.get(CoverageStatus.NOT_ASSESSED.value, 0),
+        "last_result_at": latest_result_at,
+    }
+
+
+def _safe_job_reconciliation(job: ScanJob) -> dict[str, Any] | None:
+    snap = job.configuration_snapshot or {}
+    out: dict[str, Any] = {}
+    for key in (
+        "tech_reconciliation",
+        "source_breakdown",
+        "asset_coverage",
+        "subdomains_found",
+        "in_scope_subdomains",
+        "candidates_not_probed",
+        "dns_resolved",
+        "live_http_services",
+        "nmap_services_found",
+        "planned_assets_count",
+        "skipped_cap_assets_count",
+        "assets_checked",
+        "issues_found",
+        "findings_persisted",
+        "orphaned_endpoints",
+        "orphaned_technologies",
+        "priority_counts",
+    ):
+        if key in snap and snap[key] is not None:
+            out[key] = snap[key]
+    return out or None
 
 
 async def _build_progress(assessment_id: str, db: AsyncSession) -> dict:
@@ -71,10 +229,10 @@ async def _build_progress(assessment_id: str, db: AsyncSession) -> dict:
     recent_logs = list(reversed(logs_result.scalars().all()))
 
     completed = sum(1 for j in jobs if j.status == JobStatus.COMPLETED)
-    failed    = sum(1 for j in jobs if j.status == JobStatus.FAILED)
-    skipped   = sum(1 for j in jobs if j.status == JobStatus.SKIPPED)
-    pending   = sum(1 for j in jobs if j.status == JobStatus.PENDING)
-    running   = sum(1 for j in jobs if j.status == JobStatus.RUNNING)
+    failed = sum(1 for j in jobs if j.status == JobStatus.FAILED)
+    skipped = sum(1 for j in jobs if j.status == JobStatus.SKIPPED)
+    pending = sum(1 for j in jobs if j.status == JobStatus.PENDING)
+    running = sum(1 for j in jobs if j.status == JobStatus.RUNNING)
 
     current_phase = next(
         (j.module_name.replace("_", " ").title() for j in jobs if j.status == JobStatus.RUNNING and j.module_name != "orchestrator"),
@@ -91,11 +249,22 @@ async def _build_progress(assessment_id: str, db: AsyncSession) -> dict:
             end = end.replace(tzinfo=UTC)
         elapsed_seconds = round((end - start).total_seconds(), 1)
 
-    # Find orchestrator job id to check live asyncio task status
     orchestrator_job_id = next(
         (j.id for j in jobs if j.module_name == "orchestrator"), None
     )
     jm = get_job_manager()
+    is_live = jm.is_running(orchestrator_job_id) if orchestrator_job_id else False
+    runtime = jm.get_runtime_state(orchestrator_job_id)
+    live_counts = await _collect_live_counts(db, assessment_id, jobs)
+    last_activity_at = recent_logs[-1].timestamp.isoformat() if recent_logs else None
+    last_result_at = runtime.get("last_result_at") or live_counts.pop("last_result_at", None)
+    completed_units = runtime.get("completed_units")
+    total_units = runtime.get("total_units")
+    progress_mode = (
+        "bounded"
+        if isinstance(completed_units, int) and isinstance(total_units, int) and total_units > 0
+        else "indeterminate"
+    )
 
     return {
         "assessment_id": assessment_id,
@@ -131,11 +300,28 @@ async def _build_progress(assessment_id: str, db: AsyncSession) -> dict:
                 "error_code": job_error_code(j),
                 "operations": public_operations(j),
                 "result_summary": mapping_summary(j.configuration_snapshot),
+                "reconciliation": _safe_job_reconciliation(j),
                 "error": public_message(j.error_message) if j.error_message else None,
             }
             for j in jobs
         ],
-        "last_activity_at": recent_logs[-1].timestamp.isoformat() if recent_logs else None,
+        "live_counts": live_counts,
+        "liveness": {
+            "backend_healthy": True,
+            "worker_alive": is_live,
+            "last_heartbeat_at": runtime.get("last_heartbeat_at"),
+            "last_result_at": last_result_at,
+            "last_activity_at": last_activity_at,
+            "current_tool": runtime.get("current_tool"),
+            "current_asset": public_message(str(runtime["current_asset"])) if runtime.get("current_asset") else None,
+            "current_step": runtime.get("current_step"),
+            "operation_started_at": runtime.get("operation_started_at"),
+            "progress_mode": progress_mode,
+            "completed_units": completed_units,
+            "total_units": total_units,
+            "unit_label": runtime.get("unit_label"),
+        },
+        "last_activity_at": last_activity_at,
         "recent_logs": [
             {
                 "id": log.id,
@@ -148,7 +334,7 @@ async def _build_progress(assessment_id: str, db: AsyncSession) -> dict:
             }
             for log in recent_logs
         ],
-        "is_live": jm.is_running(orchestrator_job_id) if orchestrator_job_id else False,
+        "is_live": is_live,
     }
 
 
@@ -157,7 +343,7 @@ async def get_progress(
     assessment_id: str,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """Polling endpoint — returns a full progress snapshot. Poll every 2–5 s while running."""
+    """Polling endpoint — returns a full progress snapshot with live counts and worker liveness."""
     if not await db.get(Assessment, assessment_id):
         raise HTTPException(status_code=404, detail="Assessment not found")
     return await _build_progress(assessment_id, db)
@@ -170,8 +356,6 @@ async def progress_websocket(assessment_id: str, websocket: WebSocket) -> None:
     Closes automatically when the assessment reaches a terminal state.
     """
     await websocket.accept()
-    # Browser sockets use either the HttpOnly session cookie forwarded on upgrade
-    # or an explicit token sent in the first frame (API/test clients).
     try:
         first_frame = await asyncio.wait_for(websocket.receive_text(), timeout=5)
         token = first_frame or websocket.cookies.get(SESSION_COOKIE_NAME) or ""
@@ -221,6 +405,9 @@ async def activity_history(
     event_type: Annotated[list[str] | None, Query()] = None,
     phase: Annotated[list[str] | None, Query()] = None,
     tool: Annotated[list[str] | None, Query()] = None,
+    asset_id: str | None = Query(None, min_length=1, max_length=36),
+    search: str | None = Query(None, min_length=1, max_length=200),
+    view: str | None = Query(None, pattern="^(analyst|technical|debug)$"),
     finding_id: str | None = Query(None, min_length=1, max_length=36),
     before: str | None = Query(None, min_length=1, max_length=36),
     since: datetime | None = None,
@@ -230,7 +417,6 @@ async def activity_history(
 ) -> dict:
     if await db.get(Assessment, assessment_id) is None:
         raise HTTPException(404, "Assessment not found")
-    from sqlalchemy import func
     event_tool = func.coalesce(ActivityLog.details["tool"].as_string(), ScanJob.tool_name)
     query = select(ActivityLog, ScanJob.module_name, event_tool).outerjoin(
         ScanJob, (ScanJob.id == ActivityLog.job_id) & (ScanJob.assessment_id == assessment_id)
@@ -248,8 +434,15 @@ async def activity_history(
                 if isinstance(value, str) and not (1 <= len(value) <= 100):
                     raise HTTPException(422, "Invalid activity filter value")
             query = query.where(column == values[0] if len(values) == 1 else column.in_(values))
-    if finding_id:
+    if isinstance(finding_id, str) and finding_id:
         query = query.where(ActivityLog.details["finding_id"].as_string() == finding_id)
+    if isinstance(asset_id, str) and asset_id:
+        query = query.where(ActivityLog.details["asset_id"].as_string() == asset_id)
+    if isinstance(search, str) and search.strip():
+        term = f"%{search.strip()}%"
+        query = query.where(or_(ActivityLog.message.ilike(term), ActivityLog.event_type.ilike(term)))
+    if isinstance(view, str) and view == "analyst":
+        query = query.where(ActivityLog.event_type.notin_(_DEBUG_EVENT_TYPES))
 
     def utc(value: datetime) -> datetime:
         return value.astimezone(UTC).replace(tzinfo=None) if value.tzinfo else value

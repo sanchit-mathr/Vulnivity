@@ -71,19 +71,31 @@ def public_operations(job: ScanJob) -> list[dict]:
         rows.append({
             **{key: known_count(record.get(key)) for key in (
                 "result_count", "parsed_count", "accepted_count", "saved_count",
+                "merged_count", "rejected_count",
             )},
+            "operation_id": record.get("operation_id") if isinstance(record.get("operation_id"), str) else None,
+            "duration_seconds": record.get("duration_seconds") if isinstance(record.get("duration_seconds"), int | float) else None,
+            "started_at": record.get("started_at") if isinstance(record.get("started_at"), str) else None,
+            "completed_at": record.get("completed_at") if isinstance(record.get("completed_at"), str) else None,
             "tool": public_message(str(record.get("scanner") or "unknown")),
             "status": public_message(str(record.get("state") or "unknown")),
             "error_code": code if isinstance(code, str) and re.fullmatch(r"[A-Z0-9-]{3,50}", code) else None,
             "reason": public_message(str(record["reason"])) if record.get("reason") else None,
             "exit_code": record.get("exit_code") if _is_strict_int(record.get("exit_code")) else None,
+            "completion_verified": bool(
+                record.get("state") in {"completed", "returned"}
+                and _is_strict_int(record.get("exit_code"))
+                and record.get("exit_code") == 0
+                and record.get("parsed_count") is not None
+            ),
         })
     return rows
 
 
 def record_operation(job, name, state, *, started=None, reason=None, count=None,
                exit_code=None, error_code=None, parsed_count=None,
-               accepted_count=None, saved_count=None):
+               accepted_count=None, saved_count=None, merged_count=None,
+               rejected_count=None):
     """Record only the adapter boundary. A returned list is not an exit status."""
     now = datetime.now(UTC)
     snapshot = job.configuration_snapshot or {}
@@ -100,6 +112,8 @@ def record_operation(job, name, state, *, started=None, reason=None, count=None,
         "assessment_id": job.assessment_id, "job_id": job.id,
         "parsed_count": known_count(parsed_count), "accepted_count": known_count(accepted_count),
         "saved_count": known_count(saved_count),
+        "merged_count": known_count(merged_count),
+        "rejected_count": known_count(rejected_count),
         "scanner": name, "state": state, "source": "adapter", "error_code": error_code,
         "started_at": started.isoformat() if started else None,
         "completed_at": now.isoformat(),
@@ -110,10 +124,10 @@ def record_operation(job, name, state, *, started=None, reason=None, count=None,
     }
     audit_operation(job, record, now)
     logger.log(logging.WARNING if error_code else logging.INFO,
-               "assessment=%s job=%s operation=%s operation_id=%s status=%s code=%s exit=%s count=%s duration_s=%s parsed=%s accepted=%s saved=%s",
+               "assessment=%s job=%s operation=%s operation_id=%s status=%s code=%s exit=%s count=%s duration_s=%s parsed=%s accepted=%s saved=%s merged=%s rejected=%s",
                job.assessment_id, job.id, name, record["operation_id"], state, error_code or "-", record["exit_code"],
                record["result_count"], record["duration_seconds"], record["parsed_count"],
-               record["accepted_count"], record["saved_count"])
+               record["accepted_count"], record["saved_count"], record["merged_count"], record["rejected_count"])
     job.configuration_snapshot = {
         **snapshot, "scanner_records": [*snapshot.get("scanner_records", []), record],
     }
@@ -129,13 +143,24 @@ def audit_operation(job: ScanJob, record: dict, timestamp: datetime) -> None:
                 EventSeverity.WARNING if record["error_code"] else EventSeverity.INFO)
     details = {key: record.get(key) for key in (
         "operation_id", "duration_seconds", "exit_code", "result_count", "error_code", "started_at",
-        "parsed_count", "accepted_count", "saved_count", "completed_at",
+        "parsed_count", "accepted_count", "saved_count", "merged_count", "rejected_count", "completed_at",
     )}
     details.update(tool=record["scanner"], status=status)
-    message = record.get("reason") or (
-        "Adapter returned data. Process completion is unverified."
-        if status == "returned" and record.get("exit_code") is None else "Operation outcome recorded."
-    )
+    result_cnt = record.get("result_count")
+    exit_code = record.get("exit_code")
+    if record.get("reason"):
+        message = str(record["reason"])
+    elif status == "returned" and exit_code is None:
+        cnt_text = f"{result_cnt} record(s)" if result_cnt is not None else "results"
+        message = f"{record['scanner']} returned {cnt_text}; process exit status was not reported, so completion cannot be independently verified."
+    elif status in {"returned", "completed"} and exit_code == 0:
+        cnt_text = f"{result_cnt} record(s)" if result_cnt is not None else "results"
+        if record.get("saved_count") is not None:
+            message = f"{record['scanner']} finished (exit 0): returned {cnt_text}, saved {record['saved_count']}."
+        else:
+            message = f"{record['scanner']} finished (exit 0) and returned {cnt_text}. Downstream persistence counts were not recorded separately."
+    else:
+        message = f"{record['scanner']} recorded status '{status.replace('_', ' ')}'."
     session.add(ActivityLog(
         assessment_id=job.assessment_id, job_id=job.id, event_type="tool_outcome",
         severity=severity, timestamp=timestamp, details=details, message=public_message(message),
@@ -159,6 +184,16 @@ class EventManager:
         *,
         result_count: int | None = None,
         finding_id: str | None = None,
+        tool: str | None = None,
+        asset_id: str | None = None,
+        record_type: str | None = None,
+        record_id: str | None = None,
+        confidence: str | None = None,
+        counts: dict[str, Any] | None = None,
+        evidence_id: str | None = None,
+        operation_id: str | None = None,
+        error_code: str | None = None,
+        finding_severity: str | None = None,
     ) -> None:
         if not re.fullmatch(r"[A-Za-z][A-Za-z0-9_.-]{0,99}", event_type):
             raise ValueError("Invalid event type")
@@ -167,6 +202,31 @@ class EventManager:
         details: dict[str, Any] = {}
         if finding_id:
             details["finding_id"] = finding_id
+        if tool:
+            details["tool"] = public_message(str(tool))[:80]
+        if asset_id:
+            details["asset_id"] = str(asset_id)[:36]
+        if record_type:
+            details["record_type"] = str(record_type)[:40]
+        if record_id:
+            details["record_id"] = str(record_id)[:36]
+        if confidence:
+            details["confidence"] = str(confidence)[:20]
+        if evidence_id:
+            details["evidence_id"] = str(evidence_id)[:36]
+        if operation_id:
+            details["operation_id"] = str(operation_id)[:64]
+        if finding_severity:
+            details["finding_severity"] = str(finding_severity)[:20]
+        if counts and isinstance(counts, dict):
+            safe_counts: dict[str, int] = {}
+            for k, v in counts.items():
+                if _is_strict_int(v) and v >= 0:
+                    safe_counts[str(k)[:40]] = v
+            if safe_counts:
+                details["counts"] = safe_counts
+        if error_code and re.fullmatch(r"[A-Z][A-Z0-9-]{2,49}", error_code):
+            details["error_code"] = error_code
         module = None
         if result_count is not None:
             if not _is_strict_int(result_count) or result_count < 0:
@@ -178,7 +238,7 @@ class EventManager:
                 raise ValueError("Job does not belong to this assessment")
             module = job.module_name
             code = job_error_code(job)
-            if code:
+            if code and "error_code" not in details:
                 details["error_code"] = code
             details.update(status=job.status, duration_seconds=job.duration_seconds,
                            exit_code=job.exit_code)

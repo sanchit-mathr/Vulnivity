@@ -139,6 +139,59 @@ async def update_assessment(
     return AssessmentResponse.model_validate(assessment)
 
 
+@router.post("/{assessment_id}/follow-up", response_model=AssessmentResponse, status_code=status.HTTP_201_CREATED)
+async def create_follow_up_assessment(
+    assessment_id: str,
+    db: AsyncSession = Depends(get_db),
+) -> AssessmentResponse:
+    """
+    Create a new PENDING assessment seeded with the source assessment's target,
+    profile, and current scope entries (including explicitly promoted candidates).
+
+    Preserves the source assessment's immutable scope_snapshot and forces
+    authorization_confirmed=False so the operator reviews before launching.
+    """
+    repo = AssessmentRepository(db)
+    source = await repo.get_by_id(assessment_id)
+    if source is None:
+        raise HTTPException(status_code=404, detail="Assessment not found")
+
+    follow_up_data = {
+        "assessment_code": _generate_code(),
+        "name": f"{source.name[:235]} (Follow-Up)",
+        "organization": source.organization,
+        "description": (
+            f"Follow-up assessment seeded from {source.assessment_code}."
+            + (f" {source.description}" if source.description else "")
+        ),
+        "target_url": source.target_url,
+        "environment": source.environment,
+        "scan_profile": source.scan_profile,
+        "authorization_confirmed": False,
+        "owasp_standards": list(source.owasp_standards or ["OWASP Top 10:2025"]),
+    }
+    created = await repo.create(follow_up_data)
+    for entry in source.scope_entries:
+        db.add(
+            ScopeEntry(
+                assessment_id=created.id,
+                scope_type=entry.scope_type,
+                scope_value=entry.scope_value,
+                is_allowed=entry.is_allowed,
+                description=entry.description,
+            )
+        )
+    await db.flush()
+    await EventManager(db, created.id).log(
+        "assessment_created",
+        f"Follow-up assessment seeded from {source.assessment_code} — review scope and confirm authorization",
+    )
+    loaded = await repo.get_by_id(created.id)
+    if loaded is None:
+        raise HTTPException(status_code=500, detail="Follow-up assessment creation failed")
+    return AssessmentResponse.model_validate(loaded)
+
+
 @router.post("/{assessment_id}/reschedule", response_model=AssessmentResponse)
 async def reschedule_assessment(
     assessment_id: str,

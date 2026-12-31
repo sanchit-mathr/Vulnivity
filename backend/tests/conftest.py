@@ -68,12 +68,20 @@ async def client(db_session: AsyncSession):
     Auth is bypassed for tests: require_auth is overridden to return 'test-user'.
     """
     from backend.core.auth import require_auth
+    from backend.core.rate_limiter import RateLimitMiddleware
 
     async def override_get_db():
         yield db_session
 
     async def override_require_auth() -> str:
         return "test-user"
+
+    # Reset per-IP API middleware buckets so full test suite runs stay isolated
+    middleware = getattr(app, "middleware_stack", None)
+    while middleware is not None:
+        if isinstance(middleware, RateLimitMiddleware):
+            middleware._windows.clear()
+        middleware = getattr(middleware, "app", None)
 
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[require_auth] = override_require_auth

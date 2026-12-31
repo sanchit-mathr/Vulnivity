@@ -150,6 +150,31 @@ class EventSeverity(str, PyEnum):
     CRITICAL = "critical"
 
 
+class AssetScopeStatus(str, PyEnum):
+    IN_SCOPE = "in_scope"
+    CANDIDATE = "candidate"
+    PROMOTED = "promoted"
+    OUT_OF_SCOPE = "out_of_scope"
+    EXCLUDED = "excluded"
+    REJECTED = "rejected"
+
+
+class AssetScanStatus(str, PyEnum):
+    NOT_SCANNED = "not_scanned"
+    SCANNED = "scanned"
+    PARTIAL = "partial"
+    SKIPPED_CAP = "skipped_cap"
+    SKIPPED_SCOPE = "skipped_scope"
+    FAILED = "failed"
+
+
+class PriorityTier(str, PyEnum):
+    CRITICAL = "critical"
+    HIGH = "high"
+    MEDIUM = "medium"
+    LOW = "low"
+
+
 # ---------------------------------------------------------------------------
 # Models
 # ---------------------------------------------------------------------------
@@ -211,6 +236,9 @@ class Assessment(Base):
     activity_logs: Mapped[list["ActivityLog"]] = relationship(
         "ActivityLog", back_populates="assessment", cascade="all, delete-orphan"
     )
+    endpoint_technologies: Mapped[list["EndpointTechnology"]] = relationship(
+        "EndpointTechnology", back_populates="assessment", cascade="all, delete-orphan"
+    )
 
 
 class ScopeEntry(Base):
@@ -258,6 +286,11 @@ class ScanJob(Base):
 
 class Asset(Base):
     __tablename__ = "assets"
+    __table_args__ = (
+        Index("ix_assets_assessment_scope", "assessment_id", "scope_status"),
+        Index("ix_assets_assessment_canonical", "assessment_id", "canonical_key", unique=True),
+        Index("ix_assets_parent_asset_id", "parent_asset_id"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     assessment_id: Mapped[str] = mapped_column(
@@ -265,62 +298,149 @@ class Asset(Base):
     )
     asset_type: Mapped[str] = mapped_column(String(50), nullable=False)
     asset_value: Mapped[str] = mapped_column(String(1024), nullable=False)
+    canonical_key: Mapped[str | None] = mapped_column(String(1024), nullable=True)
+    host: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    port: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    scheme: Mapped[str | None] = mapped_column(String(10), nullable=True)
     parent_asset_id: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("assets.id"), nullable=True
+        String(36), ForeignKey("assets.id", ondelete="SET NULL"), nullable=True
     )
+    scope_status: Mapped[str] = mapped_column(
+        String(32), default=AssetScopeStatus.CANDIDATE.value, nullable=False
+    )
+    scope_entry_id: Mapped[str | None] = mapped_column(
+        String(36), ForeignKey("scope_entries.id", ondelete="SET NULL"), nullable=True
+    )
+    is_primary: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    reachable: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    title: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    webserver: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    resolved_ips: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    canonical_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
     discovery_source: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    discovery_sources: Mapped[list | None] = mapped_column(JSON, nullable=True)
     confidence: Mapped[str | None] = mapped_column(String(20), nullable=True)
     evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
+    exposure_score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    scan_status: Mapped[str] = mapped_column(
+        String(32), default=AssetScanStatus.NOT_SCANNED.value, nullable=False
+    )
+    last_scanned_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    promoted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    promoted_by: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    promotion_notes: Mapped[str | None] = mapped_column(Text, nullable=True)
     discovered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
 
     assessment: Mapped["Assessment"] = relationship("Assessment", back_populates="assets")
     endpoints: Mapped[list["Endpoint"]] = relationship("Endpoint", back_populates="asset")
     technologies: Mapped[list["Technology"]] = relationship("Technology", back_populates="asset")
+    scope_entry: Mapped["ScopeEntry | None"] = relationship("ScopeEntry")
 
 
 class Endpoint(Base):
     __tablename__ = "endpoints"
+    __table_args__ = (
+        Index("ix_endpoints_asset_id", "asset_id"),
+        Index("ix_endpoints_assessment_priority", "assessment_id", "priority_score"),
+        Index("ix_endpoints_assessment_category", "assessment_id", "endpoint_category"),
+        Index("ix_endpoints_assessment_method_canonical", "assessment_id", "http_method", "canonical_url"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     assessment_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("assessments.id", ondelete="CASCADE"), nullable=False, index=True
     )
     asset_id: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("assets.id"), nullable=True
+        String(36), ForeignKey("assets.id", ondelete="SET NULL"), nullable=True
     )
     url: Mapped[str] = mapped_column(String(2048), nullable=False)
+    canonical_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
     path: Mapped[str] = mapped_column(String(2048), nullable=False)
     http_method: Mapped[str] = mapped_column(String(10), default="GET", nullable=False)
     parameters: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    parameter_metadata: Mapped[list | None] = mapped_column(JSON, nullable=True)
     content_type: Mapped[str | None] = mapped_column(String(255), nullable=True)
     authentication_required: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    auth_inference_source: Mapped[str | None] = mapped_column(String(64), nullable=True)
     discovery_source: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    discovery_sources: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    discovered_from_url: Mapped[str | None] = mapped_column(String(2048), nullable=True)
+    endpoint_category: Mapped[str | None] = mapped_column(String(50), nullable=True)
+    priority_score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    priority_tier: Mapped[str] = mapped_column(
+        String(16), default=PriorityTier.LOW.value, nullable=False
+    )
+    priority_reasons: Mapped[list | None] = mapped_column(JSON, nullable=True)
+    is_api: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    is_form: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    has_params: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     status_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
     discovered_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     assessment: Mapped["Assessment"] = relationship("Assessment", back_populates="endpoints")
     asset: Mapped["Asset | None"] = relationship("Asset", back_populates="endpoints")
+    technology_links: Mapped[list["EndpointTechnology"]] = relationship(
+        "EndpointTechnology", back_populates="endpoint", cascade="all, delete-orphan"
+    )
 
 
 class Technology(Base):
     __tablename__ = "technologies"
+    __table_args__ = (
+        Index("ix_technologies_asset_id", "asset_id"),
+        Index("ix_technologies_assessment_asset_name", "assessment_id", "asset_id", "normalized_name"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
     assessment_id: Mapped[str] = mapped_column(
         String(36), ForeignKey("assessments.id", ondelete="CASCADE"), nullable=False, index=True
     )
     asset_id: Mapped[str | None] = mapped_column(
-        String(36), ForeignKey("assets.id"), nullable=True
+        String(36), ForeignKey("assets.id", ondelete="SET NULL"), nullable=True
     )
     technology_name: Mapped[str] = mapped_column(String(255), nullable=False)
+    normalized_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    category: Mapped[str | None] = mapped_column(String(100), nullable=True)
     version: Mapped[str | None] = mapped_column(String(100), nullable=True)
     detection_source: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    detection_sources: Mapped[list | None] = mapped_column(JSON, nullable=True)
     confidence: Mapped[str | None] = mapped_column(String(20), nullable=True)
     evidence: Mapped[str | None] = mapped_column(Text, nullable=True)
     detected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+    last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     assessment: Mapped["Assessment"] = relationship("Assessment", back_populates="technologies")
     asset: Mapped["Asset | None"] = relationship("Asset", back_populates="technologies")
+    endpoint_links: Mapped[list["EndpointTechnology"]] = relationship(
+        "EndpointTechnology", back_populates="technology", cascade="all, delete-orphan"
+    )
+
+
+class EndpointTechnology(Base):
+    """Optional M:N association linking endpoint-specific technology observations."""
+
+    __tablename__ = "endpoint_technologies"
+
+    endpoint_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("endpoints.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    technology_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("technologies.id", ondelete="CASCADE"), primary_key=True, index=True
+    )
+    assessment_id: Mapped[str] = mapped_column(
+        String(36), ForeignKey("assessments.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    detection_source: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    confidence: Mapped[str | None] = mapped_column(String(20), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_now)
+
+    assessment: Mapped["Assessment"] = relationship(
+        "Assessment", back_populates="endpoint_technologies"
+    )
+    endpoint: Mapped["Endpoint"] = relationship("Endpoint", back_populates="technology_links")
+    technology: Mapped["Technology"] = relationship("Technology", back_populates="endpoint_links")
 
 
 class Finding(Base):

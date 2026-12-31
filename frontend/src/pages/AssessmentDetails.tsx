@@ -1,8 +1,10 @@
-import ActivityHistory from '../components/assessments/ActivityHistory'
+import LiveAssessmentConsole, { type ConsoleTab } from '../components/assessments/live-console/LiveAssessmentConsole'
+import LiveExecutionOverview from '../components/assessments/live-console/LiveExecutionOverview'
 import { useEffect, useState, useCallback } from 'react'
-import { useParams, Link } from 'react-router-dom'
-import { Play, AlertTriangle, ExternalLink, StopCircle, RefreshCw, Pencil, Plus, Trash2 } from 'lucide-react'
+import { useLocation, useNavigate, useParams, Link } from 'react-router-dom'
+import { Play, AlertTriangle, ExternalLink, StopCircle, RotateCcw, Pencil, Plus, Trash2 } from 'lucide-react'
 import { assessmentService } from '../services/assessmentService'
+import { reconService } from '../services/reconService'
 import { progressService, ProgressSnapshot } from '../services/progressService'
 import { apiDate, api } from '../services/api'
 import type { Assessment } from '../types'
@@ -10,31 +12,18 @@ import StatusBadge from '../components/common/StatusBadge'
 import LoadingSpinner from '../components/common/LoadingSpinner'
 import EditAssessmentModal from '../components/assessments/EditAssessmentModal'
 
-function elapsed(secs: number | null): string {
-  if (secs === null) return '—'
-  if (secs < 60) return `${Math.round(secs)}s`
-  const m = Math.floor(secs / 60)
-  const s = Math.round(secs % 60)
-  return `${m}m ${s}s`
-}
-
-const statusDot: Record<string, string> = {
-  completed: 'bg-green-400',
-  running:   'bg-blue-400 animate-pulse',
-  failed:    'bg-red-400',
-  skipped:   'bg-gray-500',
-  pending:   'bg-gray-600',
-  canceled:  'bg-yellow-400',
-}
-
 export default function AssessmentDetails() {
   const { id } = useParams<{ id: string }>()
+  const navigate = useNavigate()
+  const location = useLocation()
+  const initialActionMsg = (location.state as { actionMsg?: string } | null)?.actionMsg ?? null
   const [assessment, setAssessment] = useState<Assessment | null>(null)
   const [progress, setProgress] = useState<ProgressSnapshot | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  const [actionMsg, setActionMsg] = useState<string | null>(null)
+  const [actionMsg, setActionMsg] = useState<string | null>(initialActionMsg)
   const [starting, setStarting] = useState(false)
+  const [retesting, setRetesting] = useState(false)
   const [canceling, setCanceling] = useState(false)
   const [showEdit, setShowEdit] = useState(false)
   const [connection, setConnection] = useState('History only')
@@ -45,6 +34,8 @@ export default function AssessmentDetails() {
   const [scopeAllowed, setScopeAllowed] = useState(true)
   const [addingScope, setAddingScope] = useState(false)
   const [scopeMsg, setScopeMsg] = useState<string | null>(null)
+  const [candidateCount, setCandidateCount] = useState(0)
+  const [consoleTab, setConsoleTab] = useState<ConsoleTab>('activity')
 
   const loadAssessment = useCallback(async () => {
     if (!id) return
@@ -67,6 +58,7 @@ export default function AssessmentDetails() {
     let active = true
     setLoading(true)
     setError(null)
+    setActionMsg(initialActionMsg)
     setAssessment(null)
     setProgress(null)
     setConnection('History only')
@@ -75,8 +67,13 @@ export default function AssessmentDetails() {
     }).catch(() => {
       if (active) setError('Failed to load assessment.')
     }).finally(() => { if (active) setLoading(false) })
+    reconService.summary(id).then(s => {
+      if (active) setCandidateCount(s.candidates_pending_review ?? 0)
+    }).catch(() => {
+      if (active) setCandidateCount(0)
+    })
     return () => { active = false }
-  }, [id])
+  }, [id, initialActionMsg])
 
   useEffect(() => {
     if (!id || assessment?.id !== id) return
@@ -124,6 +121,44 @@ export default function AssessmentDetails() {
       setActionMsg(err instanceof Error ? err.message : 'Failed to start scan.')
     } finally {
       setStarting(false)
+    }
+  }
+
+  async function retestAssessment() {
+    if (!id || !assessment) return
+    const scope = assessment.scope_entries.map(entry =>
+      (entry.is_allowed && entry.scope_type !== 'exclusion' ? 'Include ' : 'Exclude ') +
+      entry.scope_type + ' ' + entry.scope_value)
+    if (!window.confirm([
+      `Retest: ${assessment.name}`,
+      assessment.target_url,
+      ...scope,
+      'Selected profile: ' + assessment.scan_profile,
+      assessment.scan_profile === 'passive'
+        ? 'Passive profile limits apply (no active probing or port scanning).'
+        : 'Active security checks are enabled for this profile within authorized scope.',
+      'A new linked retest assessment will be created (preserving this run\'s history), authorization will be confirmed, and scanning will start immediately. Continue?',
+    ].join('\n'))) return
+    setRetesting(true)
+    setActionMsg(null)
+    try {
+      const created = await assessmentService.createFollowUp(id)
+      await assessmentService.update(created.id, { authorization_confirmed: true })
+      try {
+        const result = await assessmentService.startScan(created.id)
+        navigate(`/assessments/${created.id}`, {
+          state: { actionMsg: `Retest started. Job: ${result.job_id}` },
+        })
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : 'Failed to start retest scan.'
+        navigate(`/assessments/${created.id}`, {
+          state: { actionMsg: `Retest assessment created, but scan did not start: ${reason}` },
+        })
+      }
+    } catch (err) {
+      setActionMsg(err instanceof Error ? err.message : 'Failed to create retest assessment.')
+    } finally {
+      setRetesting(false)
     }
   }
 
@@ -185,7 +220,7 @@ export default function AssessmentDetails() {
   const hasRun = ['running', 'completed', 'failed', 'canceled'].includes(assessment.status)
 
   return (
-    <div className="max-w-3xl space-y-5">
+    <div className="max-w-7xl space-y-5">
       {/* Edit modal */}
       {showEdit && (
         <EditAssessmentModal
@@ -238,11 +273,13 @@ export default function AssessmentDetails() {
           )}
           {!isRunning && hasRun && (
             <button
-              className="btn-secondary flex items-center gap-2 text-sm"
-              onClick={() => { loadAssessment(); loadProgress() }}
+              className="btn-primary flex items-center gap-2 text-sm"
+              onClick={retestAssessment}
+              disabled={retesting}
+              title="Create a new linked assessment with the same scope and start scanning again (preserves this run's history)"
             >
-              <RefreshCw size={14} />
-              Refresh
+              <RotateCcw size={14} />
+              {retesting ? 'Starting Retest…' : 'Retest'}
             </button>
           )}
         </div>
@@ -272,78 +309,31 @@ export default function AssessmentDetails() {
         </div>
       )}
 
-      {/* Live progress panel */}
+      {/* Live Execution Overview & Live Assessment Console */}
       {progress && hasRun && (
-        <div className="card space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-gray-300 uppercase tracking-wide">
-              Scan Progress
-            </h2>
-            <div className="flex items-center gap-4 text-xs text-gray-500">
-              {progress.elapsed_seconds !== null && (
-                <span>Elapsed: {elapsed(progress.elapsed_seconds)}</span>
-              )}
-              {progress.current_phase && (
-                <span className="text-blue-400">{progress.current_phase}</span>
-              )}
-            </div>
-          </div>
-
-          <div className="text-sm text-gray-300" aria-live="polite">
-            {progress.job_details.filter(j => j.module !== 'orchestrator' && j.status === 'completed').length} completed
-            {' · '}{progress.job_details.filter(j => j.module !== 'orchestrator' && j.status === 'failed').length} failed
-            {' · '}{progress.jobs.skipped} skipped
-          </div>
-
-          {/* Job details */}
-          <div className="space-y-1">
-            {progress.job_details.filter(job => job.module !== 'orchestrator').map((job) => (
-              <div key={job.id} className="flex flex-wrap items-center gap-3 py-1.5 text-sm">
-                <span
-                  className={`w-2 h-2 rounded-full flex-shrink-0 ${statusDot[job.status] ?? 'bg-gray-600'}`}
-                />
-                <span className="flex-1 text-gray-300 capitalize">
-                  {job.module.replace(/_/g, ' ')}
-                  {job.tool && <span> / {job.tool}</span>}
-                  <span className="block text-xs normal-case text-gray-400">
-                    {job.started_at ? apiDate(job.started_at).toLocaleString() : 'No start recorded'}
-                    {job.exit_code != null && ' / exit ' + job.exit_code}
-                  </span>
-                </span>
-                <span className="text-xs text-gray-500 font-mono">
-                  {job.duration_seconds !== null
-                    ? elapsed(job.duration_seconds)
-                    : job.status === 'running'
-                    ? 'running…'
-                    : ''}
-                </span>
-                <StatusBadge status={job.status} />
-                {job.result_summary && <span className="basis-full pl-5 text-xs text-amber-200">
-                  {job.result_summary}
-                </span>}
-                {job.operations?.map((op, index) => (
-                  <span key={index} className="basis-full pl-5 text-xs text-gray-300 break-words">
-                    {op.tool} · {op.status}
-                    {' · exit ' + (op.exit_code ?? 'unknown')}
-                    {' · results ' + (op.result_count ?? 'unknown')}
-                    {op.error_code && <code> · {op.error_code}</code>}
-                    {op.reason && ' — ' + op.reason}
-                  </span>
-                ))}
-                {job.error && (
-                  <span className="basis-full pl-5 text-xs text-red-400 break-words">
-                    <code className="font-semibold">{job.error_code ?? 'JOB-UNCLASSIFIED'}</code>
-                    {' — '}{job.error}
-                    {(!job.error_code || job.error_code === 'JOB-UNCLASSIFIED') &&
-                      ' No specific error code was recorded for this job.'}
-                    <span className="block text-gray-400 select-all">Job {job.id}</span>
-                  </span>
-                )}
-              </div>
-            ))}
-          </div>
-
-        </div>
+        <>
+          <LiveExecutionOverview
+            progress={progress}
+            connection={connection}
+            isRunning={isRunning}
+            onSelectTab={(tab, sectionId) => {
+              setConsoleTab(tab)
+              const targetId = sectionId ?? 'live-assessment-console'
+              window.setTimeout(() => {
+                const el = document.getElementById(targetId) ?? document.getElementById('live-assessment-console')
+                el?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }, 60)
+            }}
+          />
+          <LiveAssessmentConsole
+            id={assessment.id}
+            activeTab={consoleTab}
+            onTabChange={setConsoleTab}
+            progress={progress}
+            connection={connection}
+            isRunning={isRunning}
+          />
+        </>
       )}
 
       {/* Overview */}
@@ -493,13 +483,26 @@ export default function AssessmentDetails() {
         )}
       </div>
 
-      <ActivityHistory key={assessment.id} id={assessment.id} connection={connection}
-        progress={progress} running={isRunning} />
+      {!hasRun && progress && (
+        <LiveAssessmentConsole
+          id={assessment.id}
+          activeTab={consoleTab}
+          onTabChange={setConsoleTab}
+          progress={progress}
+          connection={connection}
+          isRunning={false}
+        />
+      )}
 
       <div className="flex flex-wrap gap-3">
         <Link to="/assessments" className="btn-secondary text-sm">← Back</Link>
-        <Link to={`/assessments/${assessment.id}/recon`} className="btn-secondary text-sm">
-          Reconnaissance
+        <Link to={`/assessments/${assessment.id}/recon`} className="btn-secondary text-sm inline-flex items-center gap-2">
+          <span>Attack Surface</span>
+          {candidateCount > 0 && (
+            <span className="px-1.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-500/20 text-amber-300 border border-amber-500/40">
+              {candidateCount} candidate{candidateCount === 1 ? '' : 's'}
+            </span>
+          )}
         </Link>
         <Link to={`/findings?assessment_id=${assessment.id}`} className="btn-secondary text-sm">
           View Findings

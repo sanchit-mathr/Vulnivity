@@ -644,7 +644,7 @@ class TestZapRuntimeBudgetAndMappingRecords:
         events.gaps = []
 
         with patch("backend.modules.mapping.endpoint_mapper.map_endpoints", new_callable=AsyncMock, return_value=(fake_eps, None)):
-            await orch._phase_endpoint_mapping(db_session, job, assessment, [{"scope_type": "url", "scope_value": "https://example.com", "is_allowed": True}], events)
+            await orch._phase_endpoint_mapping(db_session, job, assessment, [{"scope_type": "hostname", "scope_value": "example.com", "is_allowed": True}], events)
 
         summary = mapping_summary(job.configuration_snapshot) or ""
         assert "returned 2 endpoints and saved 2." in summary

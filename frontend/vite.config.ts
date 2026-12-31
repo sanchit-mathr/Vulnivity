@@ -17,6 +17,9 @@ export default defineConfig({
     host: '127.0.0.1',
     port: frontendPort,
     strictPort: true,
+    hmr: {
+      overlay: false,
+    },
     proxy: {
       '/api': {
         target: 'http://' + backend + ':' + port,

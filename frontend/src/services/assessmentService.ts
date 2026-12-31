@@ -40,6 +40,10 @@ export const assessmentService = {
     return api.post<{ message: string; job_id: string }>(`/assessments/${id}/scans`)
   },
 
+  createFollowUp(id: string) {
+    return api.post<Assessment>(`/assessments/${id}/follow-up`, {})
+  },
+
   getScanJobs(id: string) {
     return api.get<{ assessment_id: string; jobs: unknown[] }>(`/assessments/${id}/scans`)
   },

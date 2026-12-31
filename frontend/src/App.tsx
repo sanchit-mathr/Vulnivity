@@ -124,6 +124,7 @@ export default function App() {
           <Route path="assessments/new" element={<NewAssessment />} />
           <Route path="assessments/:id" element={<AssessmentDetails />} />
           <Route path="assessments/:id/recon" element={<Reconnaissance />} />
+          <Route path="assessments/:id/attack-surface" element={<Reconnaissance />} />
           <Route path="assessments/compare" element={<AssessmentComparison />} />
           <Route path="findings" element={<Findings />} />
           <Route path="findings/new" element={<NewFinding />} />

@@ -17,6 +17,13 @@ profiles:
     rate_limit_rps: 5
     max_requests: 500
     max_duration_seconds: 0
+    max_secondary_assets: 3
+    max_crawl_depth_secondary: 1
+    max_urls_per_secondary_asset: 25
+    max_js_files_primary: 3
+    max_js_files_secondary: 1
+    max_secondary_asset_seconds: 60
+    max_cve_technologies: 0
 
   standard:
     name: "Standard Assessment"
@@ -32,6 +39,13 @@ profiles:
     rate_limit_rps: 10
     max_requests: 2000
     max_duration_seconds: 0
+    max_secondary_assets: 5
+    max_crawl_depth_secondary: 2
+    max_urls_per_secondary_asset: 75
+    max_js_files_primary: 8
+    max_js_files_secondary: 3
+    max_secondary_asset_seconds: 120
+    max_cve_technologies: 10
 
   comprehensive:
     name: "Comprehensive Assessment"
@@ -47,6 +61,13 @@ profiles:
     rate_limit_rps: 10
     max_requests: 5000
     max_duration_seconds: 0
+    max_secondary_assets: 10
+    max_crawl_depth_secondary: 3
+    max_urls_per_secondary_asset: 150
+    max_js_files_primary: 12
+    max_js_files_secondary: 3
+    max_secondary_asset_seconds: 240
+    max_cve_technologies: 20
 
 # Always disabled regardless of profile
 disabled_checks:

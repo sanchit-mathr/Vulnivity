@@ -3,8 +3,10 @@ Database engine and session management.
 Uses SQLAlchemy async with aiosqlite for SQLite.
 """
 
+import logging
 from collections.abc import AsyncGenerator
 
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
@@ -15,6 +17,27 @@ engine = create_async_engine(
     echo=settings.debug,
     connect_args={"check_same_thread": False},
 )
+
+
+@event.listens_for(engine.sync_engine, "connect")
+def _configure_sqlite_connection(dbapi_connection, _connection_record) -> None:
+    """Enforce SQLite foreign keys, WAL concurrent reads, and lock tolerance."""
+    if engine.dialect.name != "sqlite":
+        return
+    cursor = dbapi_connection.cursor()
+    try:
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA busy_timeout=15000")
+        try:
+            cursor.execute("PRAGMA journal_mode=WAL")
+            cursor.execute("PRAGMA synchronous=NORMAL")
+        except Exception as exc:
+            # Transient lock during connect (e.g. concurrent writer/OneDrive); keep busy_timeout active.
+            logging.getLogger("Vulnivity.database").debug(
+                "Could not enable SQLite WAL mode on connect: %s", type(exc).__name__
+            )
+    finally:
+        cursor.close()
 
 AsyncSessionLocal = async_sessionmaker(
     bind=engine,
